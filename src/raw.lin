@@ -695,9 +695,15 @@ pub fun LoadApiFromCandidates(candidates: List[String]) -> ^Api ! LoadError {
 	}
 }
 
-/// Loads the shared library from an explicit path without touching the default cache.
+/// Loads the shared library without touching the default cache.
+/// A non-empty `overridePath` is an explicit path: only that exact path is attempted.
+/// An empty `overridePath` reloads fresh from the default candidate paths.
 pub fun LoadApiUncached(overridePath: String) -> ^Api ! LoadError {
-	LoadApiFromCandidates(CandidateLibraryPaths(overridePath))
+	if overridePath != "" {
+		let exact: List[String] = [overridePath]
+		return LoadApiFromCandidates(exact)
+	}
+	LoadApiFromCandidates(CandidateLibraryPaths(""))
 }
 
 /// Loads the shared library (using thread-safe cached default when `overridePath` is empty).
