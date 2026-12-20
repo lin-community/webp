@@ -256,11 +256,19 @@ pub struct WebPYUVABuffer {
 }
 
 @ReprC
+@Union
+pub struct WebPDecBufferUnion {
+	pub RGBA: WebPRGBABuffer
+	pub YUVA: WebPYUVABuffer
+}
+
+@ReprC
 pub struct WebPDecBuffer {
 	pub colorspace: WEBP_CSP_MODE
 	pub width: I32
 	pub height: I32
 	pub is_external_memory: I32
+	pub u: WebPDecBufferUnion = WebPDecBufferUnion{ RGBA: WebPRGBABuffer{ rgba: .None; stride: 0; size: 0 as USize } }
 	pub pad: Array[U32, 4]
 	pub private_memory: ?*U8
 }
@@ -641,17 +649,24 @@ fun LoadApiFromHandle(handle: *ffi.CVoid, path: String) -> ^Api ! LoadError {
 	})
 }
 
-unsafe var gDefaultApi: ?^Api = .None
+struct DefaultApiCell {
+	api: ?^Api
+	errCode: I32
+	errMessage: String
+}
 
-/// Loads the shared library (using cached default when `overridePath` is empty).
-pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
-	if overridePath == "" {
-		if let .Some(cached) = unsafe gDefaultApi {
-			return .Ok(cached)
-		}
-	}
-	let candidates = CandidateLibraryPaths(overridePath)
+// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-015 (0.18.0 IR001 on module-level Mutex struct literal).
+fun NewDefaultApiCell() -> Mutex[DefaultApiCell] {
+	Mutex[DefaultApiCell].New(DefaultApiCell{ api: Option[^Api].None; errCode: 0; errMessage: "" })
+}
+
+let gDefaultApiCell: Mutex[DefaultApiCell] = NewDefaultApiCell()
+
+/// Iterates `candidates`, loading the first shared library that resolves all required symbols.
+pub fun LoadApiFromCandidates(candidates: List[String]) -> ^Api ! LoadError {
 	var tried = ""
+	var openedAny = false
+	var lastErr: LoadError = LoadError.New(ERR_LIBRARY_NOT_FOUND, "no candidate libraries")
 	var i: I64 = 0
 	for i < candidates.Len() {
 		let cand = candidates[i]
@@ -660,32 +675,77 @@ pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
 		}
 		tried = tried + cand
 		if let .Some(handle) = DynOpen(cand) {
+			openedAny = true
 			match LoadApiFromHandle(handle, cand) {
 				.Ok(api) => {
-					if overridePath == "" {
-						unsafe {
-							gDefaultApi = .Some(api)
-						}
-					}
 					return .Ok(api)
 				}
 				.Err(err) => {
 					DynClose(handle)
-					return .Err(err)
+					lastErr = err
 				}
 			}
 		}
 		i += 1
 	}
-	.Err(LoadError.New(ERR_LIBRARY_NOT_FOUND, "unable to load webp shared library (tried: " + tried + "); set LIN_WEBP_LIB"))
+	if openedAny {
+		.Err(LoadError.New(ERR_SYMBOL_NOT_FOUND, "loaded library missing required symbols (tried: " + tried + "): " + lastErr.message))
+	} else {
+		.Err(LoadError.New(ERR_LIBRARY_NOT_FOUND, "unable to load webp shared library (tried: " + tried + "); set LIN_WEBP_LIB"))
+	}
+}
+
+/// Loads the shared library from an explicit path without touching the default cache.
+pub fun LoadApiUncached(overridePath: String) -> ^Api ! LoadError {
+	LoadApiFromCandidates(CandidateLibraryPaths(overridePath))
+}
+
+/// Loads the shared library (using thread-safe cached default when `overridePath` is empty).
+pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
+	if overridePath != "" { return LoadApiUncached(overridePath) }
+	let before = gDefaultApiCell.Get()
+	if let .Some(cached) = before.api {
+		return .Ok(cached)
+	}
+	gDefaultApiCell.With((cell) => {
+		match (*cell).api {
+			.Some(_) => {}
+			.None => {
+				match LoadApiUncached("") {
+					.Ok(api) => {
+						(*cell).api = .Some(api)
+						(*cell).errCode = 0
+						(*cell).errMessage = ""
+					}
+					.Err(e) => {
+						(*cell).errCode = e.code
+						(*cell).errMessage = e.message
+					}
+				}
+			}
+		}
+	})
+	let after = gDefaultApiCell.Get()
+	if let .Some(cached) = after.api {
+		return .Ok(cached)
+	}
+	.Err(LoadError.New(after.errCode, after.errMessage))
 }
 
 /// Explicitly loads the shared library from `path` and sets it as the default backend.
 pub fun LoadLibraryFrom(path: String) -> Unit ! LoadError {
 	let api = try LoadApi(path)
-	unsafe {
-		gDefaultApi = .Some(api)
-	}
+	gDefaultApiCell.With((cell) => {
+		match (*cell).api {
+			.Some(old) => {
+				DynClose(old.handle)
+			}
+			.None => {}
+		}
+		(*cell).api = .Some(api)
+		(*cell).errCode = 0
+		(*cell).errMessage = ""
+	})
 	.Ok(.())
 }
 
@@ -699,7 +759,8 @@ pub fun IsAvailable() -> Bool {
 
 /// Returns the loaded library path, or `""` if not loaded yet.
 pub fun LoadedLibraryPath() -> String {
-	match unsafe gDefaultApi {
+	let snap = gDefaultApiCell.Get()
+	match snap.api {
 		.Some(api) => api.path
 		.None => ""
 	}
