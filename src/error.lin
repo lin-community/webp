@@ -1,0 +1,76 @@
+//! Structured error types and binding error codes for `webp`.
+
+// Note: ERR_LIBRARY_NOT_FOUND (-1) and ERR_SYMBOL_NOT_FOUND (-2) are generated in `src/raw.lin`.
+
+pub const ERR_INVALID_ARGUMENT: I32 = -3
+pub const ERR_INVALID_HEADER: I32 = -4
+pub const ERR_DECODE_FAILED: I32 = -5
+pub const ERR_ENCODE_FAILED: I32 = -6
+pub const ERR_BUFFER_TOO_SMALL: I32 = -7
+pub const ERR_ALLOCATION_FAILED: I32 = -8
+
+/// Returns a human-readable symbolic name for a `webp` error code.
+pub fun ErrorCodeName(code: I32) -> String {
+	match code {
+		-1 => "ERR_LIBRARY_NOT_FOUND"
+		-2 => "ERR_SYMBOL_NOT_FOUND"
+		-3 => "ERR_INVALID_ARGUMENT"
+		-4 => "ERR_INVALID_HEADER"
+		-5 => "ERR_DECODE_FAILED"
+		-6 => "ERR_ENCODE_FAILED"
+		-7 => "ERR_BUFFER_TOO_SMALL"
+		-8 => "ERR_ALLOCATION_FAILED"
+		_ => "ERR_UNKNOWN"
+	}
+}
+
+/// Structured error returned by `webp` encoding, decoding, and loader operations.
+pub struct WebpError {
+	pub code: I32
+	pub statusCode: I32
+	pub message: String
+}
+
+def WebpError {
+	/// Constructs a binding error with an explicit error code and message.
+	pub fun New(code: I32, message: String) -> WebpError {
+		WebpError{ code: code; statusCode: 0; message: message }
+	}
+
+	/// Wraps a dynamic library `LoadError` into a `WebpError`.
+
+	pub fun FromLoadError(err: LoadError) -> WebpError {
+		WebpError{ code: err.code; statusCode: 0; message: err.message }
+	}
+
+	/// Wraps a native `libwebp` status code with a descriptive message.
+
+	pub fun FromStatus(code: I32, statusCode: I32, message: String) -> WebpError {
+		WebpError{ code: code; statusCode: statusCode; message: message }
+	}
+
+	/// Returns `true` if the `libwebp` shared library could not be loaded.
+
+	pub fun IsLibraryMissing(self) -> Bool {
+		self.code == ERR_LIBRARY_NOT_FOUND
+	}
+
+	/// Returns `true` if the error was caused by invalid caller arguments.
+
+	pub fun IsInvalidArgument(self) -> Bool {
+		self.code == ERR_INVALID_ARGUMENT
+	}
+
+	/// Returns `true` if the input bitstream header was invalid or truncated.
+
+	pub fun IsInvalidHeader(self) -> Bool {
+		self.code == ERR_INVALID_HEADER
+	}
+
+	/// Formats the error as a readable diagnostic string.
+
+	pub fun ToString(self) -> String {
+		let name = ErrorCodeName(self.code)
+		name + "(" + I64ToString(self.code as I64) + "): " + self.message
+	}
+}

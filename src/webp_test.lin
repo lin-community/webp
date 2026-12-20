@@ -1,0 +1,319 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+// --- Offline Unit Tests (always run, no external libwebp required) ---
+
+@Test
+fun TestConstantsAndErrorHandling(t: ^testing.Test) {
+	t.Equal(WEBP_DECODER_ABI_VERSION, 0x0209)
+	t.Equal(WEBP_ENCODER_ABI_VERSION, 0x0210)
+	t.Equal(VP8_STATUS_OK, 0)
+	t.Equal(VP8_STATUS_BITSTREAM_ERROR, 3)
+	t.Equal(MODE_RGB, 0)
+	t.Equal(MODE_RGBA, 1)
+	t.Equal(MAX_DIMENSION, 16383)
+
+	t.Equal(ErrorCodeName(ERR_LIBRARY_NOT_FOUND), "ERR_LIBRARY_NOT_FOUND")
+	t.Equal(ErrorCodeName(ERR_SYMBOL_NOT_FOUND), "ERR_SYMBOL_NOT_FOUND")
+	t.Equal(ErrorCodeName(ERR_INVALID_ARGUMENT), "ERR_INVALID_ARGUMENT")
+	t.Equal(ErrorCodeName(ERR_INVALID_HEADER), "ERR_INVALID_HEADER")
+	t.Equal(ErrorCodeName(ERR_DECODE_FAILED), "ERR_DECODE_FAILED")
+	t.Equal(ErrorCodeName(ERR_ENCODE_FAILED), "ERR_ENCODE_FAILED")
+	t.Equal(ErrorCodeName(ERR_BUFFER_TOO_SMALL), "ERR_BUFFER_TOO_SMALL")
+	t.Equal(ErrorCodeName(ERR_ALLOCATION_FAILED), "ERR_ALLOCATION_FAILED")
+	t.Equal(ErrorCodeName(-999), "ERR_UNKNOWN")
+
+	t.Equal(StatusCodeName(VP8_STATUS_OK), "VP8_STATUS_OK")
+	t.Equal(StatusCodeName(VP8_STATUS_BITSTREAM_ERROR), "VP8_STATUS_BITSTREAM_ERROR")
+	t.Equal(StatusCodeName(VP8_STATUS_NOT_ENOUGH_DATA), "VP8_STATUS_NOT_ENOUGH_DATA")
+	t.Equal(StatusCodeName(99), "VP8_STATUS_UNKNOWN")
+
+	let missing = WebpError.FromLoadError(LoadError.New(ERR_LIBRARY_NOT_FOUND, "missing libwebp"))
+	t.Assert(missing.IsLibraryMissing())
+	t.Assert(!missing.IsInvalidArgument())
+	t.Assert(!missing.IsInvalidHeader())
+	t.Assert(missing.ToString().Contains("ERR_LIBRARY_NOT_FOUND"))
+	t.Assert(missing.ToString().Contains("missing libwebp"))
+
+	let badArg = WebpError.New(ERR_INVALID_ARGUMENT, "bad quality")
+	t.Assert(badArg.IsInvalidArgument())
+
+	let badHdr = WebpError.FromStatus(ERR_INVALID_HEADER, VP8_STATUS_BITSTREAM_ERROR, "corrupt")
+	t.Assert(badHdr.IsInvalidHeader())
+	t.Equal(badHdr.statusCode, VP8_STATUS_BITSTREAM_ERROR)
+}
+
+@Test
+fun TestPureHelpersAndValidation(t: ^testing.Test) {
+	t.Equal(DecodeVersionNumber(0x010400), "1.4.0")
+	t.Equal(DecodeVersionNumber(0x020507), "2.5.7")
+
+	let info = ImageInfo{ width: 640; height: 480 }
+	t.Equal(info.PixelCount(), 307200)
+	t.Equal(info.RgbaByteSize(), 1228800)
+	t.Equal(info.RgbByteSize(), 921600)
+
+	let featLossy = BitstreamInfo{
+		width: 16
+		height: 16
+		hasAlpha: true
+		hasAnimation: false
+		format: 1
+	}
+	t.Equal(featLossy.FormatName(), "lossy")
+	let featLossless = BitstreamInfo{
+		width: 16
+		height: 16
+		hasAlpha: false
+		hasAnimation: false
+		format: 2
+	}
+	t.Equal(featLossless.FormatName(), "lossless")
+	let featUndef = BitstreamInfo{
+		width: 16
+		height: 16
+		hasAlpha: false
+		hasAnimation: false
+		format: 0
+	}
+	t.Equal(featUndef.FormatName(), "undefined")
+
+	let img = DecodedImage{
+		width: 4
+		height: 2
+		channels: 4
+		data: [0, 0, 0, 255]
+	}
+	t.Equal(img.Stride(), 16)
+	t.Equal(img.ByteLen(), 4)
+
+	// RIFF....WEBP magic detection
+	let validMagic: List[U8] = [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]
+	t.Assert(HasWebpMagic(validMagic))
+	let shortMagic: List[U8] = [0x52, 0x49, 0x46, 0x46]
+	t.Assert(!HasWebpMagic(shortMagic))
+	let wrongMagic: List[U8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]
+	t.Assert(!HasWebpMagic(wrongMagic))
+
+	// Dimension validation
+	match ValidateDimensions(16, 16) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected valid dimensions: " + e.ToString())
+	}
+	match ValidateDimensions(0, 16) {
+		.Ok(_) => t.Fail("expected error for zero width")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateDimensions(16, -1) {
+		.Ok(_) => t.Fail("expected error for negative height")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateDimensions(16384, 16) {
+		.Ok(_) => t.Fail("expected error for width > 16383")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+
+	// Quality validation
+	match ValidateQuality(75.0) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected valid quality: " + e.ToString())
+	}
+	match ValidateQuality(-0.5) {
+		.Ok(_) => t.Fail("expected error for negative quality")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidateQuality(100.5) {
+		.Ok(_) => t.Fail("expected error for quality > 100")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+
+	// Pixel buffer validation
+	match ValidatePixelBuffer(64, 4, 4, 0, 4) {
+		.Ok(stride) => t.Equal(stride, 16)
+		.Err(e) => t.Fail("expected valid RGBA buffer: " + e.ToString())
+	}
+	match ValidatePixelBuffer(48, 4, 4, 12, 3) {
+		.Ok(stride) => t.Equal(stride, 12)
+		.Err(e) => t.Fail("expected valid RGB buffer: " + e.ToString())
+	}
+	match ValidatePixelBuffer(64, 4, 4, 8, 4) {
+		.Ok(_) => t.Fail("expected error for stride < width * bpp")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_ARGUMENT)
+	}
+	match ValidatePixelBuffer(32, 4, 4, 0, 4) {
+		.Ok(_) => t.Fail("expected error for undersized pixel buffer")
+		.Err(e) => t.Equal(e.code, ERR_BUFFER_TOO_SMALL)
+	}
+
+	// Entry-point validation fails before loading native library
+	let empty: List[U8] = []
+	match GetInfo(empty) {
+		.Ok(_) => t.Fail("expected error for empty GetInfo")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match GetFeatures(empty) {
+		.Ok(_) => t.Fail("expected error for empty GetFeatures")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeRgba(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgba")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match EncodeRgba(empty, 4, 4, 75.0) {
+		.Ok(_) => t.Fail("expected error for undersized EncodeRgba")
+		.Err(e) => t.Equal(e.code, ERR_BUFFER_TOO_SMALL)
+	}
+}
+
+@Test
+fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
+	let win = ResolveLibraryCandidates("C:\\custom\\webp.dll", "libwebp.dll", "windows")
+	t.Assert(win.Len() >= 3)
+	t.Equal(win[0], "C:\\custom\\webp.dll")
+	t.Equal(win[1], "libwebp.dll")
+	t.Equal(win[2], "libwebp-7.dll")
+
+	let mac = ResolveLibraryCandidates("", "/custom/libwebp.dylib", "macos")
+	t.Assert(mac.Len() >= 2)
+	t.Equal(mac[0], "/custom/libwebp.dylib")
+
+	let linux = ResolveLibraryCandidates("", "", "linux")
+	t.Assert(linux.Len() >= 2)
+	t.Equal(linux[0], "libwebp.so.7")
+	t.Equal(linux[1], "libwebp.so")
+
+	// IsAvailable() must never panic even when libwebp is not installed.
+	let avail = IsAvailable()
+	if avail {
+		t.Assert(LoadedLibraryPath().Len() > 0)
+	}
+}
+
+// --- End-to-End libwebp Tests (auto-run when libwebp shared library is available) ---
+
+fun MakeTestRgba(width: I32, height: I32) -> List[U8] {
+	let out: List[U8] = []
+	var y: I32 = 0
+	for y < height {
+		var x: I32 = 0
+		for x < width {
+			out.Push((x * 17 & 0xFF) as U8)
+			out.Push((y * 23 & 0xFF) as U8)
+			out.Push(((x + y) * 11 & 0xFF) as U8)
+			out.Push(255)
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+fun MakeTestRgb(width: I32, height: I32) -> List[U8] {
+	let out: List[U8] = []
+	var y: I32 = 0
+	for y < height {
+		var x: I32 = 0
+		for x < width {
+			out.Push((x * 19 & 0xFF) as U8)
+			out.Push((y * 29 & 0xFF) as U8)
+			out.Push(((x * 3 + y * 5) * 7 & 0xFF) as U8)
+			x += 1
+		}
+		y += 1
+	}
+	out
+}
+
+@Test
+fun TestEndToEndRoundtrip(t: ^testing.Test) {
+	if !IsAvailable() { return }
+
+	match DecoderVersion() {
+		.Ok(v) => t.Assert(v > 0)
+		.Err(e) => t.Fail("DecoderVersion failed: " + e.ToString())
+	}
+	match EncoderVersion() {
+		.Ok(v) => t.Assert(v > 0)
+		.Err(e) => t.Fail("EncoderVersion failed: " + e.ToString())
+	}
+
+	// 1. Lossless RGBA exact roundtrip
+	let rgba = MakeTestRgba(8, 6)
+	let losslessBytes = match EncodeLosslessRgba(rgba, 8, 6) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeLosslessRgba failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(HasWebpMagic(losslessBytes))
+
+	match GetInfo(losslessBytes) {
+		.Ok(info) => {
+			t.Equal(info.width, 8)
+			t.Equal(info.height, 6)
+		}
+		.Err(e) => t.Fail("GetInfo failed: " + e.ToString())
+	}
+	match GetFeatures(losslessBytes) {
+		.Ok(feat) => {
+			t.Equal(feat.width, 8)
+			t.Equal(feat.height, 6)
+			t.Equal(feat.FormatName(), "lossless")
+		}
+		.Err(e) => t.Fail("GetFeatures failed: " + e.ToString())
+	}
+	match DecodeRgba(losslessBytes) {
+		.Ok(dec) => {
+			t.Equal(dec.width, 8)
+			t.Equal(dec.height, 6)
+			t.Equal(dec.channels, 4)
+			t.Equal(dec.data.Len(), rgba.Len())
+			var i: I64 = 0
+			for i < rgba.Len() {
+				if dec.data[i] != rgba[i] {
+					t.Fail("lossless RGBA mismatch at byte " + I64ToString(i))
+					return
+				}
+				i += 1
+			}
+		}
+		.Err(e) => t.Fail("DecodeRgba failed: " + e.ToString())
+	}
+
+	// 2. Lossy RGB encode & decode
+	let rgb = MakeTestRgb(16, 12)
+	let lossyBytes = match EncodeRgb(rgb, 16, 12, 85.0) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeRgb failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(HasWebpMagic(lossyBytes))
+	match GetFeatures(lossyBytes) {
+		.Ok(feat) => {
+			t.Equal(feat.width, 16)
+			t.Equal(feat.height, 12)
+			t.Equal(feat.FormatName(), "lossy")
+		}
+		.Err(e) => t.Fail("GetFeatures(lossy) failed: " + e.ToString())
+	}
+	match DecodeRgb(lossyBytes) {
+		.Ok(dec) => {
+			t.Equal(dec.width, 16)
+			t.Equal(dec.height, 12)
+			t.Equal(dec.channels, 3)
+			t.Equal(dec.data.Len(), 16 * 12 * 3)
+		}
+		.Err(e) => t.Fail("DecodeRgb failed: " + e.ToString())
+	}
+
+	// 3. Invalid bitstream returns error
+	let garbage: List[U8] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]
+	match GetInfo(garbage) {
+		.Ok(_) => t.Fail("expected error for invalid WebP header")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+}
