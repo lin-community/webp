@@ -32,6 +32,7 @@ jobs:
         run: |
           LIN_NO_MODIFY_PATH=1 curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+          echo "LIN_HOME=$HOME/.lin" >> "$GITHUB_ENV"
 
       - name: Install Lin (Windows)
         if: runner.os == 'Windows'
