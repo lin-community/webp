@@ -557,3 +557,42 @@ fun TestBulkListCopyHelper(t: ^testing.Test) {
 		i += 1
 	}
 }
+
+@Test
+fun TestPureWebpAnimatedContainerFallback(t: ^testing.Test) {
+	// Animated WebP: VP8X(canvas=100x50, alpha+animation) + ANIM + ANMF, with no top-level VP8/VP8L.
+	let vp8xPayload: List[U8] = [0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8, 0x00 as U8, 0x00 as U8]
+	let animPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let anmfPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let chunks: List[U8] = []
+	let parts: List[List[U8]] = [MakeTestChunk("VP8X", vp8xPayload), MakeTestChunk("ANIM", animPayload), MakeTestChunk("ANMF", anmfPayload)]
+	var pi: I64 = 0
+	for pi < parts.Len() {
+		var bi: I64 = 0
+		for bi < parts[pi].Len() {
+			chunks.Push(parts[pi][bi])
+			bi += 1
+		}
+		pi += 1
+	}
+	let animated = MakeTestWebp(chunks)
+	match ParseWebpFeatures(animated) {
+		.Ok(info) => {
+			t.Equal(info.width, 100)
+			t.Equal(info.height, 50)
+			t.Assert(info.hasAlpha)
+			t.Assert(info.hasAnimation)
+			t.Equal(info.format, 0)
+			t.Equal(info.FormatName(), "undefined")
+		}
+		.Err(e) => t.Fail("ParseWebpFeatures(animated) failed: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLoadLibraryFromMissingPathFailsCleanly(t: ^testing.Test) {
+	match LoadLibraryFrom("__lin_webp_missing_library__.dylib") {
+		.Ok(_) => t.Fail("expected LoadLibraryFrom to fail")
+		.Err(e) => t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+	}
+}

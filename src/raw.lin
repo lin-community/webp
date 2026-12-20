@@ -734,7 +734,9 @@ pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
 
 /// Explicitly loads the shared library from `path` and sets it as the default backend.
 pub fun LoadLibraryFrom(path: String) -> Unit ! LoadError {
-	let api = try LoadApi(path)
+	// Always open a fresh handle (never reuse the cached one) so closing the previous
+	// cached handle below cannot double-close the handle we are about to store.
+	let api = try LoadApiUncached(path)
 	gDefaultApiCell.With((cell) => {
 		match (*cell).api {
 			.Some(old) => {

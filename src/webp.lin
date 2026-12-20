@@ -299,6 +299,17 @@ fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 		}
 		off = dataOff + chunkSize + (chunkSize & 1)
 	}
+	if seenVp8x && width > 0 && height > 0 {
+		// Extended/animated WebP stores frames inside ANMF chunks rather than as a
+		// top-level VP8/VP8L chunk; report the VP8X canvas metadata with format 0 (mixed/undefined).
+		return .Ok(BitstreamInfo{
+			width: width
+			height: height
+			hasAlpha: hasAlpha
+			hasAnimation: hasAnimation
+			format: 0
+		})
+	}
 	.Err(WebpError.New(ERR_INVALID_HEADER, "WebP image chunk not found"))
 }
 
