@@ -596,3 +596,191 @@ fun TestLoadLibraryFromMissingPathFailsCleanly(t: ^testing.Test) {
 		.Err(e) => t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
 	}
 }
+
+fun SystemLibraryPathForLoaderTest() -> String {
+	if HostOsName() == "windows" {
+		"kernel32.dll"
+	} else if HostOsName() == "macos" {
+		"/usr/lib/libSystem.B.dylib"
+	} else {
+		"libc.so.6"
+	}
+}
+
+@Test
+fun TestLoadLibraryFromMissingPathPreservesLoadedState(t: ^testing.Test) {
+	let available = IsAvailable()
+	let priorPath = LoadedLibraryPath()
+	var priorHandle: I64 = 0
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				priorHandle = api.Handle() as USize as I64
+			}
+			.Err(e) => {
+				t.Fail("LoadApi failed after IsAvailable: " + e.ToString())
+				return
+			}
+		}
+	}
+	match LoadLibraryFrom("__lin_webp_missing_preserve__.dylib") {
+		.Ok(_) => t.Fail("expected missing explicit path to fail")
+		.Err(e) => {
+			t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+			t.Assert(e.message.Contains("(tried: __lin_webp_missing_preserve__.dylib)"))
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	if available {
+		match LoadApi("") {
+			.Ok(api) => t.Equal(api.Handle() as USize as I64, priorHandle)
+			.Err(e) => t.Fail("cached API lost after failed load: " + e.ToString())
+		}
+	} else {
+		t.Assert(!IsAvailable())
+		t.Equal(LoadedLibraryPath(), "")
+	}
+}
+
+@Test
+fun TestLoadLibraryFromSymbolMissPreservesLoadedState(t: ^testing.Test) {
+	let available = IsAvailable()
+	let priorPath = LoadedLibraryPath()
+	var priorHandle: I64 = 0
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				priorHandle = api.Handle() as USize as I64
+			}
+			.Err(e) => {
+				t.Fail("LoadApi failed after IsAvailable: " + e.ToString())
+				return
+			}
+		}
+	}
+	let sysLib = SystemLibraryPathForLoaderTest()
+	match LoadLibraryFrom(sysLib) {
+		.Ok(_) => t.Fail("expected explicit system library without webp symbols to fail")
+		.Err(e) => {
+			t.Equal(e.code, ERR_SYMBOL_NOT_FOUND)
+			t.Assert(e.message.Contains("missing symbol"))
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				t.Equal(api.Handle() as USize as I64, priorHandle)
+				t.Equal(api.LibraryPath(), priorPath)
+			}
+			.Err(e) => t.Fail("cached API lost after symbol-miss load: " + e.ToString())
+		}
+	} else {
+		t.Assert(!IsAvailable())
+		t.Equal(LoadedLibraryPath(), "")
+	}
+}
+
+@Test
+fun TestLoadLibraryFromSwitchRetainsOldApiCallable(t: ^testing.Test) {
+	if !IsAvailable() { return }
+	let first = match LoadApi("") {
+		.Ok(api) => api
+		.Err(e) => {
+			t.Fail("initial LoadApi failed: " + e.ToString())
+			return
+		}
+	}
+	let priorPath = LoadedLibraryPath()
+	match LoadLibraryFrom(priorPath) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("expected valid explicit reload to succeed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	t.Assert(first.WebPGetDecoderVersion() > 0)
+	match LoadApi("") {
+		.Ok(second) => t.Assert(second.WebPGetDecoderVersion() > 0)
+		.Err(e) => t.Fail("switched default API missing: " + e.ToString())
+	}
+}
+
+@Test
+fun TestConcurrentLoaderFunctions(t: ^testing.Test) {
+	let available = IsAvailable()
+	let baselinePath = LoadedLibraryPath()
+	let tasks: List[Task[I64]] = []
+	var i: I64 = 0
+	for i < 8 {
+		let id = i
+		tasks.Push(spawn {
+			var ok: I64 = 1
+			var iter: I64 = 0
+			for iter < 20 {
+				let lane = id % 4
+				if lane == 0 {
+					match LoadApi("") {
+						.Ok(api) => {
+							if available {
+								if api.Handle() as USize as I64 == 0 {
+									ok = 0
+								}
+							}
+						}
+						.Err(_) => {
+							if available {
+								ok = 0
+							}
+						}
+					}
+				} else if lane == 1 {
+					match LoadLibraryFrom("__lin_webp_missing_concurrent__.dylib") {
+						.Ok(_) => {
+							ok = 0
+						}
+						.Err(_) => {}
+					}
+				} else if lane == 2 {
+					let avail = IsAvailable()
+					let path = LoadedLibraryPath()
+					if avail != available {
+						ok = 0
+					}
+					if avail && path.Len() == 0 {
+						ok = 0
+					}
+					if !avail && path != "" {
+						ok = 0
+					}
+				} else {
+					match LoadLibraryFrom("") {
+						.Ok(_) => {
+							if !available {
+								ok = 0
+							}
+						}
+						.Err(_) => {
+							if available {
+								ok = 0
+							}
+						}
+					}
+				}
+				iter += 1
+			}
+			ok
+		})
+		i += 1
+	}
+	for tk in tasks {
+		t.Equal(tk.Join(), 1)
+	}
+	t.Equal(IsAvailable(), available)
+	if available {
+		t.Assert(LoadedLibraryPath().Len() > 0)
+	} else {
+		t.Equal(LoadedLibraryPath(), baselinePath)
+	}
+}
