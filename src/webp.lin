@@ -1,6 +1,7 @@
 //! Idiomatic high-level Lin wrappers for `libwebp` built on the `bindgen`-generated `src/raw.lin`.
 
-import std.ffi
+import core.ffi
+import std.alloc
 
 /// Default lossy WebP encoding quality factor (`0.0` .. `100.0`).
 pub const DEFAULT_QUALITY: F32 = 75.0
@@ -307,9 +308,9 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot inspect empty WebP data"))
 	}
 	let api = try LoadWebpApi()
-	let featBuf = unsafe ffi.AllocBytes(SizeOf[WebPBitstreamFeatures]())
+	let featBuf = unsafe alloc.Alloc[U8](SizeOf[WebPBitstreamFeatures]())
 	defer {
-		unsafe ffi.Free(featBuf)
+		unsafe alloc.Free(featBuf)
 	}
 	let featPtr = featBuf as *WebPBitstreamFeatures
 	var status: VP8StatusCode = 0
