@@ -1,8 +1,8 @@
 # webp
 
-WebP (`libwebp`) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) built on `std.ffi` runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
+WebP (`libwebp`) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) built on `core.ffi` C ABI types and `std.ffi` runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
 
-基于 `std.ffi` 运行时动态加载的 Lin 语言 WebP (`libwebp`) 绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
+基于 `core.ffi` C ABI 类型与 `std.ffi` 运行时动态加载的 Lin 语言 WebP (`libwebp`) 绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
 
 ---
 
@@ -13,6 +13,8 @@ WebP (`libwebp`) FFI bindings and idiomatic image encoding/decoding wrapper for 
 - **Lossy & lossless encoding / 有损与无损编码**：`EncodeRgba`, `EncodeRgb`, `EncodeLosslessRgba`, `EncodeLosslessRgb` plus custom-stride variants (`*WithStride`) and quality validation (`0.0..=100.0`).
 - **Header & bitstream inspection / 头信息与位流特征查询**：`GetInfo`, `GetFeatures` (`BitstreamInfo`), `HasWebpMagic`, `DecoderVersion`, `EncoderVersion`.
 - **Structured error handling / 结构化错误处理**：`WebpError` with `VP8StatusCode` mapping and pre-FFI dimension/quality/buffer validation.
+- **Decode OOM budgets / 解码 OOM 预算**：Default `DecodeLimit` rejects dimensions over `16384`, pixel counts over `67_108_864`, and decoded buffers over `256 MiB` before calling the C decoder. Use `DecodeRgbaWithLimit` / `DecodeRgbWithLimit` / `DecodeBgraWithLimit` / `DecodeBgrWithLimit` with a custom `DecodeLimit{ maxDim; maxPixels; maxBytes }` to tighten or relax limits; non-positive config values are rejected with `ERR_INVALID_ARGUMENT` and budget violations return `ERR_LIMIT_EXCEEDED`.
+- **Zero-copy pixel buffers / 零拷贝像素缓冲**：Uses public `List[U8].WithCapacity(n)` + `SetLen(n)` + `slice.AsPtr()` with an explicit `n == 0` guard (no private runtime List ABI). Decoding writes directly into the destination `List[U8]` via `WebPDecode*Into`.
 - **Flexible library discovery / 灵活的动态库发现**：Runtime discovery with `LIN_WEBP_LIB` environment variable override and `LoadLibraryFrom(path)`.
 
 ---
@@ -102,10 +104,29 @@ fun Main() -> Unit ! webp.WebpError {
 lin fmt --check .
 lin check --deny-warnings .
 lin test --no-cache -v .
+lin test --no-cache --race .
+lin bench . --samples 5 --time 200ms
 ```
 
 - Offline unit tests (constants, error types, magic detection, dimension/quality/buffer validation, library candidate resolution) always run without requiring `libwebp`.
 - End-to-end lossless/lossy encoding, header inspection, and decoding tests automatically run whenever `libwebp` is available on the host (or via `LIN_WEBP_LIB`).
+- Benchmarks in `src/webp_bench_test.lin` measure the pure-Lin pre-decode hot paths (VP8L header parsing, decode budget validation, and strict rejection of oversized headers, invalid limits, empty input, and undersized encode buffers) and always run without `libwebp`.
+
+## Decode Limits / 解码资源限额
+
+```lin
+import webp
+
+fun DecodeSmall(data: List[U8]) -> webp.DecodedImage ! webp.WebpError {
+	// Reject images larger than 16px in either dimension or 64 pixels total.
+	let limit = webp.DecodeLimit{ maxDim: 16; maxPixels: 64 }
+	webp.DecodeRgbaWithLimit(data, limit)
+}
+```
+
+Invalid limits (`maxDim <= 0`, `maxPixels <= 0`, or `maxBytes <= 0`) fail with `ERR_INVALID_ARGUMENT`. Oversized headers are rejected before any native decode call with `ERR_LIMIT_EXCEEDED`.
+
+---
 
 ## License
 

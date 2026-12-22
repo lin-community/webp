@@ -22,6 +22,7 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	t.Equal(ErrorCodeName(ERR_ENCODE_FAILED), "ERR_ENCODE_FAILED")
 	t.Equal(ErrorCodeName(ERR_BUFFER_TOO_SMALL), "ERR_BUFFER_TOO_SMALL")
 	t.Equal(ErrorCodeName(ERR_ALLOCATION_FAILED), "ERR_ALLOCATION_FAILED")
+	t.Equal(ErrorCodeName(ERR_LIMIT_EXCEEDED), "ERR_LIMIT_EXCEEDED")
 	t.Equal(ErrorCodeName(-999), "ERR_UNKNOWN")
 
 	t.Equal(StatusCodeName(VP8_STATUS_OK), "VP8_STATUS_OK")
@@ -42,6 +43,10 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	let badHdr = WebpError.FromStatus(ERR_INVALID_HEADER, VP8_STATUS_BITSTREAM_ERROR, "corrupt")
 	t.Assert(badHdr.IsInvalidHeader())
 	t.Equal(badHdr.statusCode, VP8_STATUS_BITSTREAM_ERROR)
+
+	let limited = WebpError.New(ERR_LIMIT_EXCEEDED, "too large")
+	t.Assert(limited.IsLimitExceeded())
+	t.Assert(!limited.IsInvalidHeader())
 }
 
 @Test
@@ -782,5 +787,256 @@ fun TestConcurrentLoaderFunctions(t: ^testing.Test) {
 		t.Assert(LoadedLibraryPath().Len() > 0)
 	} else {
 		t.Equal(LoadedLibraryPath(), baselinePath)
+	}
+}
+
+// --- RW-1 Adversarial Tests: Decode Resource Budgets & Zero-Copy Buffer ABI ---
+
+fun MakeVp8xHeaderOnly(width: I32, height: I32) -> List[U8] {
+	let wm1 = (width - 1) as U32
+	let hm1 = (height - 1) as U32
+	let payload: List[U8] = [0x10 as U8, 0 as U8, 0 as U8, 0 as U8, (wm1 & 0xFF as U32) as U8, (wm1 >> 8 & 0xFF as U32) as U8, (wm1 >> 16 & 0xFF as U32) as U8, (hm1 & 0xFF as U32) as U8, (hm1 >> 8 & 0xFF as U32) as U8, (hm1 >> 16 & 0xFF as U32) as U8]
+	MakeTestWebp(MakeTestChunk("VP8X", payload))
+}
+
+@Test
+fun TestDecodeLimitDefaultsAndLegacyLiterals(t: ^testing.Test) {
+	t.Equal(DEFAULT_MAX_DIM, 16384)
+	t.Equal(DEFAULT_MAX_PIXELS, 67_108_864 as I64)
+	t.Equal(DEFAULT_MAX_BYTES, 268_435_456 as I64)
+
+	let defaults = DecodeLimit.Default()
+	t.Equal(defaults.maxDim, 16384)
+	t.Equal(defaults.maxPixels, 67_108_864 as I64)
+	t.Equal(defaults.maxBytes, 268_435_456 as I64)
+	match defaults.Validate() {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("default decode limits must be valid: " + e.ToString())
+	}
+
+	// Struct literal may omit fields with defaults.
+	let small = DecodeLimit{ maxDim: 16 }
+	t.Equal(small.maxDim, 16)
+	t.Equal(small.maxPixels, DEFAULT_MAX_PIXELS)
+	t.Equal(small.maxBytes, DEFAULT_MAX_BYTES)
+
+	// Backward-compatible old struct literals still compile unchanged.
+	let info = ImageInfo{ width: 3; height: 4 }
+	let feat = BitstreamInfo{
+		width: 3
+		height: 4
+		hasAlpha: false
+		hasAnimation: false
+		format: 1
+	}
+	let dec = DecodedImage{
+		width: 3
+		height: 4
+		channels: 4
+		data: []
+	}
+	let err = WebpError{ code: ERR_INVALID_ARGUMENT; statusCode: 0; message: "legacy" }
+	t.Equal(info.PixelCount(), 12 as I64)
+	t.Equal(feat.FormatName(), "lossy")
+	t.Equal(dec.ByteLen(), 0 as I64)
+	t.Equal(err.code, ERR_INVALID_ARGUMENT)
+}
+
+@Test
+fun TestDecodeLimitRejectsInvalidConfig(t: ^testing.Test) {
+	let header = MakeVp8xHeaderOnly(32, 32)
+
+	let zeroBytes = DecodeLimit{ maxBytes: 0 }
+	match zeroBytes.Validate() {
+		.Ok(_) => t.Fail("expected maxBytes == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let negBytes = DecodeLimit{ maxBytes: -1 }
+	match negBytes.Validate() {
+		.Ok(_) => t.Fail("expected maxBytes < 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let zeroDim = DecodeLimit{ maxDim: 0 }
+	match zeroDim.Validate() {
+		.Ok(_) => t.Fail("expected maxDim == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let zeroPixels = DecodeLimit{ maxPixels: 0 }
+	match zeroPixels.Validate() {
+		.Ok(_) => t.Fail("expected maxPixels == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	match DecodeRgbaWithLimit(header, zeroBytes) {
+		.Ok(_) => t.Fail("expected invalid config rejection before decode")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	match ValidateDecodeDimensions(32, 32, 4, zeroBytes) {
+		.Ok(_) => t.Fail("expected invalid config rejection from validation")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+}
+
+@Test
+fun TestDecodeRejectsOversizedHeadersBeforeNativeCall(t: ^testing.Test) {
+	// VP8X stores 24-bit (dimension - 1); this produces 16,777,216 x 16,777,216.
+	let giant = MakeVp8xHeaderOnly(16_777_216, 16_777_216)
+	match ParseWebpFeatures(giant) {
+		.Ok(feat) => {
+			t.Equal(feat.width, 16_777_216)
+			t.Equal(feat.height, 16_777_216)
+		}
+		.Err(e) => t.Fail("expected pure parser to expose giant VP8X dimensions: " + e.ToString())
+	}
+	match DecodeRgba(giant) {
+		.Ok(_) => t.Fail("expected oversized header rejection")
+		.Err(e) => {
+			t.Assert(e.IsLimitExceeded())
+			t.Equal(e.code, ERR_LIMIT_EXCEEDED)
+		}
+	}
+
+	// Explicitly allow any dimension, but keep the default pixel budget: the
+	// pre-C divided check `width > maxPixels / height` must catch the overflow.
+	let hugeDim = DecodeLimit{ maxDim: 16_777_216; maxPixels: 67_108_864 as I64 }
+	match DecodeRgbaWithLimit(giant, hugeDim) {
+		.Ok(_) => t.Fail("expected pixel budget rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// 1,000,000 * 1,000,000 overflows I32 multiplication; must be rejected via division.
+	let million = MakeVp8xHeaderOnly(1_000_000, 1_000_000)
+	match DecodeRgbaWithLimit(million, DecodeLimit{ maxDim: 16_777_216 }) {
+		.Ok(_) => t.Fail("expected multiplication-safe pixel limit rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// 8193 * 8192 = 67,117,056 > default 67,108,864 pixel budget.
+	let justOver = MakeVp8xHeaderOnly(8193, 8192)
+	match DecodeRgba(justOver) {
+		.Ok(_) => t.Fail("expected pixel count rejection for 8193x8192")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ValidateDecodeDimensions(8192, 8192, 4, DecodeLimit.Default()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected 8192x8192 boundary to pass budget: " + e.ToString())
+	}
+
+	// Custom small budget (maxDim: 16) must reject 32x32 before C; exact boundary passes.
+	let small = MakeVp8xHeaderOnly(32, 32)
+	match DecodeRgbaWithLimit(small, DecodeLimit{ maxDim: 16 }) {
+		.Ok(_) => t.Fail("expected custom maxDim rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ValidateDecodeDimensions(16, 1, 4, DecodeLimit{ maxDim: 16 }) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected exact maxDim boundary to pass: " + e.ToString())
+	}
+	// Format maximum 16383 is enforced before C even when maxDim is raised.
+	let overFormat = MakeVp8xHeaderOnly(16384, 1)
+	match DecodeRgba(overFormat) {
+		.Ok(_) => t.Fail("expected format-max dimension rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// Byte budget division check: 32*32*4 = 4096 > maxBytes 64.
+	match ValidateDecodeDimensions(32, 32, 4, DecodeLimit{ maxBytes: 64 }) {
+		.Ok(_) => t.Fail("expected decoded byte budget rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	// Extreme values must never multiply before dividing or overflow I64.
+	match ValidateDecodeDimensions(2147483647, 2147483647, 4, DecodeLimit{
+		maxDim: 2147483647
+		maxPixels: 9223372036854775807 as I64
+		maxBytes: 9223372036854775807 as I64
+	}) {
+		.Ok(_) => t.Fail("expected extreme dimensions rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+}
+
+@Test
+fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
+	let empty: List[U8] = []
+	match DecodeRgba(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgba")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeRgb(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgb")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeBgra(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeBgra")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeBgr(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeBgr")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeRgbaWithLimit(empty, DecodeLimit.Default()) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgbaWithLimit")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Short magic only (truncated RIFF header).
+	let shortHeader: List[U8] = [0x52 as U8, 0x49 as U8, 0x46 as U8, 0x46 as U8, 0, 0, 0, 0, 0x57 as U8, 0x45 as U8, 0x42 as U8, 0x50 as U8]
+	match DecodeRgba(shortHeader) {
+		.Ok(_) => t.Fail("expected truncated header rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Invalid VP8L signature byte.
+	let badVp8lPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let badVp8l = MakeTestWebp(MakeTestChunk("VP8L", badVp8lPayload))
+	match DecodeRgba(badVp8l) {
+		.Ok(_) => t.Fail("expected invalid VP8L signature rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Invalid VP8 frame start code.
+	let badVp8Payload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let badVp8 = MakeTestWebp(MakeTestChunk("VP8 ", badVp8Payload))
+	match DecodeRgb(badVp8) {
+		.Ok(_) => t.Fail("expected invalid VP8 start code rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Truncated VP8X chunk payload.
+	let badVp8xPayload: List[U8] = [0 as U8, 0 as U8]
+	let badVp8x = MakeTestWebp(MakeTestChunk("VP8X", badVp8xPayload))
+	match DecodeBgra(badVp8x) {
+		.Ok(_) => t.Fail("expected truncated VP8X rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Oversized chunk length (truncated payload).
+	let overflowChunk: List[U8] = [0x56 as U8, 0x50 as U8, 0x38 as U8, 0x4C as U8, 0xFF as U8, 0xFF as U8, 0xFF as U8, 0x7F as U8, 0x2F as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let truncated = MakeTestWebp(overflowChunk)
+	match DecodeBgr(truncated) {
+		.Ok(_) => t.Fail("expected oversized chunk rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+}
+
+@Test
+fun TestByteBufferZeroCountGuard(t: ^testing.Test) {
+	let zero = NewByteList(0)
+	t.Equal(zero.Len(), 0 as I64)
+	let neg = NewByteList(-8)
+	t.Equal(neg.Len(), 0 as I64)
+	let four = NewByteList(4)
+	t.Equal(four.Len(), 4 as I64)
+
+	let src: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	fixed (src) {
+		let p = unsafe src.AsPtr()
+		let c0 = CopyBytesFromPtr(p, 0)
+		t.Equal(c0.Len(), 0 as I64)
+		let cNeg = CopyBytesFromPtr(p, -3)
+		t.Equal(cNeg.Len(), 0 as I64)
+		let c4 = CopyBytesFromPtr(p, 4)
+		t.Equal(c4.Len(), 4 as I64)
+		t.Equal(c4[0], 1 as U8)
+		t.Equal(c4[3], 4 as U8)
 	}
 }
