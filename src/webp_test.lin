@@ -278,7 +278,7 @@ fun TestEndToEndRoundtrip(t: ^testing.Test) {
 			var i: I64 = 0
 			for i < rgba.Len() {
 				if dec.data[i] != rgba[i] {
-					t.Fail("lossless RGBA mismatch at byte " + I64ToString(i))
+					t.Fail("lossless RGBA mismatch at byte " + i.ToString())
 					return
 				}
 				i += 1

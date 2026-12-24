@@ -131,7 +131,7 @@ pub fun DecodeVersionNumber(packed: I32) -> String {
 	let major = packed >> 16 & 0xFF
 	let minor = packed >> 8 & 0xFF
 	let rev = packed & 0xFF
-	I64ToString(major as I64) + "." + I64ToString(minor as I64) + "." + I64ToString(rev as I64)
+	(major as I64).ToString() + "." + (minor as I64).ToString() + "." + (rev as I64).ToString()
 }
 
 /// Returns a human-readable message for a `VP8StatusCode`.
