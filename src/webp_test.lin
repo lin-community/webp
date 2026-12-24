@@ -22,6 +22,7 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	t.Equal(ErrorCodeName(ERR_ENCODE_FAILED), "ERR_ENCODE_FAILED")
 	t.Equal(ErrorCodeName(ERR_BUFFER_TOO_SMALL), "ERR_BUFFER_TOO_SMALL")
 	t.Equal(ErrorCodeName(ERR_ALLOCATION_FAILED), "ERR_ALLOCATION_FAILED")
+	t.Equal(ErrorCodeName(ERR_LIMIT_EXCEEDED), "ERR_LIMIT_EXCEEDED")
 	t.Equal(ErrorCodeName(-999), "ERR_UNKNOWN")
 
 	t.Equal(StatusCodeName(VP8_STATUS_OK), "VP8_STATUS_OK")
@@ -42,6 +43,10 @@ fun TestConstantsAndErrorHandling(t: ^testing.Test) {
 	let badHdr = WebpError.FromStatus(ERR_INVALID_HEADER, VP8_STATUS_BITSTREAM_ERROR, "corrupt")
 	t.Assert(badHdr.IsInvalidHeader())
 	t.Equal(badHdr.statusCode, VP8_STATUS_BITSTREAM_ERROR)
+
+	let limited = WebpError.New(ERR_LIMIT_EXCEEDED, "too large")
+	t.Assert(limited.IsLimitExceeded())
+	t.Assert(!limited.IsInvalidHeader())
 }
 
 @Test
@@ -273,7 +278,7 @@ fun TestEndToEndRoundtrip(t: ^testing.Test) {
 			var i: I64 = 0
 			for i < rgba.Len() {
 				if dec.data[i] != rgba[i] {
-					t.Fail("lossless RGBA mismatch at byte " + I64ToString(i))
+					t.Fail("lossless RGBA mismatch at byte " + i.ToString())
 					return
 				}
 				i += 1
@@ -315,5 +320,723 @@ fun TestEndToEndRoundtrip(t: ^testing.Test) {
 	match GetInfo(garbage) {
 		.Ok(_) => t.Fail("expected error for invalid WebP header")
 		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+}
+
+@Test
+fun TestWebpStructLayoutMatchesCHeader(t: ^testing.Test) {
+	// Verified against C headers/webp/decode.h + encode.h on LP64 / LLP64 (8-byte pointers).
+	t.Equal(SizeOf[WebPRGBABuffer](), 24)
+	t.Equal(OffsetOf[WebPRGBABuffer]("rgba"), 0)
+	t.Equal(OffsetOf[WebPRGBABuffer]("stride"), 8)
+	t.Equal(OffsetOf[WebPRGBABuffer]("size"), 16)
+
+	t.Equal(SizeOf[WebPYUVABuffer](), 80)
+	t.Equal(OffsetOf[WebPYUVABuffer]("y"), 0)
+	t.Equal(OffsetOf[WebPYUVABuffer]("u"), 8)
+	t.Equal(OffsetOf[WebPYUVABuffer]("v"), 16)
+	t.Equal(OffsetOf[WebPYUVABuffer]("a"), 24)
+	t.Equal(OffsetOf[WebPYUVABuffer]("y_stride"), 32)
+	t.Equal(OffsetOf[WebPYUVABuffer]("y_size"), 48)
+	t.Equal(OffsetOf[WebPYUVABuffer]("a_size"), 72)
+
+	t.Equal(SizeOf[WebPDecBufferUnion](), 80)
+	t.Equal(SizeOf[WebPDecBuffer](), 120)
+	t.Equal(OffsetOf[WebPDecBuffer]("colorspace"), 0)
+	t.Equal(OffsetOf[WebPDecBuffer]("width"), 4)
+	t.Equal(OffsetOf[WebPDecBuffer]("height"), 8)
+	t.Equal(OffsetOf[WebPDecBuffer]("is_external_memory"), 12)
+	t.Equal(OffsetOf[WebPDecBuffer]("u"), 16)
+	t.Equal(OffsetOf[WebPDecBuffer]("pad"), 96)
+	t.Equal(OffsetOf[WebPDecBuffer]("private_memory"), 112)
+
+	t.Equal(SizeOf[WebPBitstreamFeatures](), 40)
+	t.Equal(SizeOf[WebPDecoderOptions](), 76)
+	t.Equal(SizeOf[WebPDecoderConfig](), 240)
+	t.Equal(OffsetOf[WebPDecoderConfig]("input"), 0)
+	t.Equal(OffsetOf[WebPDecoderConfig]("output"), 40)
+	t.Equal(OffsetOf[WebPDecoderConfig]("options"), 160)
+
+	t.Equal(SizeOf[WebPConfig](), 116)
+	t.Equal(SizeOf[WebPPicture](), 256)
+	t.Equal(SizeOf[WebPAuxStats](), 188)
+	t.Equal(SizeOf[WebPMemoryWriter](), 32)
+	t.Equal(OffsetOf[WebPMemoryWriter]("mem"), 0)
+	t.Equal(OffsetOf[WebPMemoryWriter]("size"), 8)
+	t.Equal(OffsetOf[WebPMemoryWriter]("max_size"), 16)
+}
+
+fun MakeTestChunk(tag: String, payload: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < 4 {
+		out.Push(tag.ByteAt(i))
+		i += 1
+	}
+	let sz = payload.Len() as U32
+	out.Push((sz & 0xFF as U32) as U8)
+	out.Push((sz >> 8 & 0xFF as U32) as U8)
+	out.Push((sz >> 16 & 0xFF as U32) as U8)
+	out.Push((sz >> 24 & 0xFF as U32) as U8)
+	i = 0
+	for i < payload.Len() {
+		out.Push(payload[i])
+		i += 1
+	}
+	if payload.Len() % 2 == 1 {
+		out.Push(0 as U8)
+	}
+	out
+}
+
+fun MakeTestWebp(chunks: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	out.Push(0x52 as U8)
+	out.Push(0x49 as U8)
+	out.Push(0x46 as U8)
+	out.Push(0x46 as U8)
+	let riffSize = (4 + chunks.Len()) as U32
+	out.Push((riffSize & 0xFF as U32) as U8)
+	out.Push((riffSize >> 8 & 0xFF as U32) as U8)
+	out.Push((riffSize >> 16 & 0xFF as U32) as U8)
+	out.Push((riffSize >> 24 & 0xFF as U32) as U8)
+	out.Push(0x57 as U8)
+	out.Push(0x45 as U8)
+	out.Push(0x42 as U8)
+	out.Push(0x50 as U8)
+	var i: I64 = 0
+	for i < chunks.Len() {
+		out.Push(chunks[i])
+		i += 1
+	}
+	out
+}
+
+@Test
+fun TestPureWebpHeaderParserFallback(t: ^testing.Test) {
+	// VP8L lossless: width=5, height=3, alpha=1, version=0
+	let bits: U32 = 4 as U32 | 2 as U32 << 14 | 1 as U32 << 28
+	let vp8lPayload: List[U8] = [0x2F as U8, (bits & 0xFF as U32) as U8, (bits >> 8 & 0xFF as U32) as U8, (bits >> 16 & 0xFF as U32) as U8, (bits >> 24 & 0xFF as U32) as U8]
+	let vp8l = MakeTestWebp(MakeTestChunk("VP8L", vp8lPayload))
+	match ParseWebpFeatures(vp8l) {
+		.Ok(info) => {
+			t.Equal(info.width, 5)
+			t.Equal(info.height, 3)
+			t.Assert(info.hasAlpha)
+			t.Assert(!info.hasAnimation)
+			t.Equal(info.format, 2)
+		}
+		.Err(e) => t.Fail("ParseWebpFeatures(VP8L) failed: " + e.ToString())
+	}
+
+	// VP8 lossy: width=320, height=240
+	let vp8Payload: List[U8] = [0x00 as U8, 0x00 as U8, 0x00 as U8, 0x9D as U8, 0x01 as U8, 0x2A as U8, 0x40 as U8, 0x01 as U8, 0xF0 as U8, 0x00 as U8]
+	let vp8 = MakeTestWebp(MakeTestChunk("VP8 ", vp8Payload))
+	match ParseWebpFeatures(vp8) {
+		.Ok(info) => {
+			t.Equal(info.width, 320)
+			t.Equal(info.height, 240)
+			t.Assert(!info.hasAlpha)
+			t.Equal(info.format, 1)
+		}
+		.Err(e) => t.Fail("ParseWebpFeatures(VP8) failed: " + e.ToString())
+	}
+
+	// VP8X extended: width=100, height=50, alpha + animation, followed by VP8 chunk
+	let vp8xPayload: List[U8] = [0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8, 0x00 as U8, 0x00 as U8]
+	let vp8xChunks: List[U8] = []
+	let c1 = MakeTestChunk("VP8X", vp8xPayload)
+	let c2 = MakeTestChunk("VP8 ", vp8Payload)
+	var ci: I64 = 0
+	for ci < c1.Len() {
+		vp8xChunks.Push(c1[ci])
+		ci += 1
+	}
+	ci = 0
+	for ci < c2.Len() {
+		vp8xChunks.Push(c2[ci])
+		ci += 1
+	}
+	let ext = MakeTestWebp(vp8xChunks)
+	match ParseWebpFeatures(ext) {
+		.Ok(info) => {
+			t.Equal(info.width, 100)
+			t.Equal(info.height, 50)
+			t.Assert(info.hasAlpha)
+			t.Assert(info.hasAnimation)
+			t.Equal(info.format, 1)
+		}
+		.Err(e) => t.Fail("ParseWebpFeatures(VP8X) failed: " + e.ToString())
+	}
+
+	// Truncated / malformed bitstreams must fail cleanly.
+	let shortMagic: List[U8] = [0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]
+	match ParseWebpFeatures(shortMagic) {
+		.Ok(_) => t.Fail("expected error for truncated WebP")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	let badChunkSize: List[U8] = []
+	var i: I64 = 0
+	for i < vp8.Len() {
+		badChunkSize.Push(vp8[i])
+		i += 1
+	}
+	badChunkSize.Set(16, 0xFF)
+	match ParseWebpFeatures(badChunkSize) {
+		.Ok(_) => t.Fail("expected error for oversized chunk length")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+}
+
+@Test
+fun TestLoaderIteratesCandidatesOnMissingSymbols(t: ^testing.Test) {
+	let missing = "__lin_webp_missing_candidate_path__"
+	let paths: List[String] = []
+	// First candidate is an existing system library that lacks all WebP symbols.
+	let sysLib = if HostOsName() == "windows" {
+		"kernel32.dll"
+	} else if HostOsName() == "macos" {
+		"/usr/lib/libSystem.B.dylib"
+	} else {
+		"libc.so.6"
+	}
+	paths.Push(sysLib)
+	paths.Push(missing)
+	match LoadApiFromCandidates(paths) {
+		.Ok(_) => t.Fail("expected LoadApiFromCandidates to fail on system library")
+		.Err(e) => {
+			t.Assert(e.message.Contains(missing))
+			t.Assert(e.message.Contains(sysLib))
+			if e.code == ERR_SYMBOL_NOT_FOUND {
+				t.Assert(e.message.Contains("missing symbol"))
+			} else {
+				t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+			}
+		}
+	}
+
+	// No candidates at all -> library not found.
+	let none: List[String] = []
+	match LoadApiFromCandidates(none) {
+		.Ok(_) => t.Fail("expected library-not-found error")
+		.Err(e) => t.Equal(e.code, ERR_LIBRARY_NOT_FOUND)
+	}
+}
+
+@Test
+fun TestConcurrentDefaultLoader(t: ^testing.Test) {
+	let tasks: List[Task[I64]] = []
+	var i: I64 = 0
+	for i < 8 {
+		tasks.Push(spawn {
+			match LoadApi("") {
+				.Ok(api) => api.Handle() as USize as I64
+				.Err(_) => 0
+			}
+		})
+		i += 1
+	}
+	var first: I64 = -1
+	for tk in tasks {
+		let h = tk.Join()
+		if first == -1 {
+			first = h
+		} else {
+			t.Equal(h, first)
+		}
+	}
+}
+
+@Test
+fun TestBulkListCopyHelper(t: ^testing.Test) {
+	let src: List[U8] = [0 as U8, 1 as U8, 127 as U8, 128 as U8, 255 as U8]
+	var dst: List[U8] = []
+	fixed (src) {
+		let p = unsafe { src.AsPtr() }
+		dst = CopyBytesFromPtr(p, src.Len())
+	}
+	t.Equal(dst.Len(), 5)
+	var i: I64 = 0
+	for i < src.Len() {
+		t.Equal(dst[i], src[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestPureWebpAnimatedContainerFallback(t: ^testing.Test) {
+	// Animated WebP: VP8X(canvas=100x50, alpha+animation) + ANIM + ANMF, with no top-level VP8/VP8L.
+	let vp8xPayload: List[U8] = [0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8, 0x00 as U8, 0x00 as U8]
+	let animPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let anmfPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let chunks: List[U8] = []
+	let parts: List[List[U8]] = [MakeTestChunk("VP8X", vp8xPayload), MakeTestChunk("ANIM", animPayload), MakeTestChunk("ANMF", anmfPayload)]
+	var pi: I64 = 0
+	for pi < parts.Len() {
+		var bi: I64 = 0
+		for bi < parts[pi].Len() {
+			chunks.Push(parts[pi][bi])
+			bi += 1
+		}
+		pi += 1
+	}
+	let animated = MakeTestWebp(chunks)
+	match ParseWebpFeatures(animated) {
+		.Ok(info) => {
+			t.Equal(info.width, 100)
+			t.Equal(info.height, 50)
+			t.Assert(info.hasAlpha)
+			t.Assert(info.hasAnimation)
+			t.Equal(info.format, 0)
+			t.Equal(info.FormatName(), "undefined")
+		}
+		.Err(e) => t.Fail("ParseWebpFeatures(animated) failed: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLoadLibraryFromMissingPathFailsCleanly(t: ^testing.Test) {
+	match LoadLibraryFrom("__lin_webp_missing_library__.dylib") {
+		.Ok(_) => t.Fail("expected LoadLibraryFrom to fail")
+		.Err(e) => t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+	}
+}
+
+fun SystemLibraryPathForLoaderTest() -> String {
+	if HostOsName() == "windows" {
+		"kernel32.dll"
+	} else if HostOsName() == "macos" {
+		"/usr/lib/libSystem.B.dylib"
+	} else {
+		"libc.so.6"
+	}
+}
+
+@Test
+fun TestLoadLibraryFromMissingPathPreservesLoadedState(t: ^testing.Test) {
+	let available = IsAvailable()
+	let priorPath = LoadedLibraryPath()
+	var priorHandle: I64 = 0
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				priorHandle = api.Handle() as USize as I64
+			}
+			.Err(e) => {
+				t.Fail("LoadApi failed after IsAvailable: " + e.ToString())
+				return
+			}
+		}
+	}
+	match LoadLibraryFrom("__lin_webp_missing_preserve__.dylib") {
+		.Ok(_) => t.Fail("expected missing explicit path to fail")
+		.Err(e) => {
+			t.Assert(e.code == ERR_LIBRARY_NOT_FOUND || e.code == ERR_SYMBOL_NOT_FOUND)
+			t.Assert(e.message.Contains("(tried: __lin_webp_missing_preserve__.dylib)"))
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	if available {
+		match LoadApi("") {
+			.Ok(api) => t.Equal(api.Handle() as USize as I64, priorHandle)
+			.Err(e) => t.Fail("cached API lost after failed load: " + e.ToString())
+		}
+	} else {
+		t.Assert(!IsAvailable())
+		t.Equal(LoadedLibraryPath(), "")
+	}
+}
+
+@Test
+fun TestLoadLibraryFromSymbolMissPreservesLoadedState(t: ^testing.Test) {
+	let available = IsAvailable()
+	let priorPath = LoadedLibraryPath()
+	var priorHandle: I64 = 0
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				priorHandle = api.Handle() as USize as I64
+			}
+			.Err(e) => {
+				t.Fail("LoadApi failed after IsAvailable: " + e.ToString())
+				return
+			}
+		}
+	}
+	let sysLib = SystemLibraryPathForLoaderTest()
+	match LoadLibraryFrom(sysLib) {
+		.Ok(_) => t.Fail("expected explicit system library without webp symbols to fail")
+		.Err(e) => {
+			t.Equal(e.code, ERR_SYMBOL_NOT_FOUND)
+			t.Assert(e.message.Contains("missing symbol"))
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	if available {
+		match LoadApi("") {
+			.Ok(api) => {
+				t.Equal(api.Handle() as USize as I64, priorHandle)
+				t.Equal(api.LibraryPath(), priorPath)
+			}
+			.Err(e) => t.Fail("cached API lost after symbol-miss load: " + e.ToString())
+		}
+	} else {
+		t.Assert(!IsAvailable())
+		t.Equal(LoadedLibraryPath(), "")
+	}
+}
+
+@Test
+fun TestLoadLibraryFromSwitchRetainsOldApiCallable(t: ^testing.Test) {
+	if !IsAvailable() { return }
+	let first = match LoadApi("") {
+		.Ok(api) => api
+		.Err(e) => {
+			t.Fail("initial LoadApi failed: " + e.ToString())
+			return
+		}
+	}
+	let priorPath = LoadedLibraryPath()
+	match LoadLibraryFrom(priorPath) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("expected valid explicit reload to succeed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(LoadedLibraryPath(), priorPath)
+	t.Assert(first.WebPGetDecoderVersion() > 0)
+	match LoadApi("") {
+		.Ok(second) => t.Assert(second.WebPGetDecoderVersion() > 0)
+		.Err(e) => t.Fail("switched default API missing: " + e.ToString())
+	}
+}
+
+@Test
+fun TestConcurrentLoaderFunctions(t: ^testing.Test) {
+	let available = IsAvailable()
+	let baselinePath = LoadedLibraryPath()
+	let tasks: List[Task[I64]] = []
+	var i: I64 = 0
+	for i < 8 {
+		let id = i
+		tasks.Push(spawn {
+			var ok: I64 = 1
+			var iter: I64 = 0
+			for iter < 20 {
+				let lane = id % 4
+				if lane == 0 {
+					match LoadApi("") {
+						.Ok(api) => {
+							if available {
+								if api.Handle() as USize as I64 == 0 {
+									ok = 0
+								}
+							}
+						}
+						.Err(_) => {
+							if available {
+								ok = 0
+							}
+						}
+					}
+				} else if lane == 1 {
+					match LoadLibraryFrom("__lin_webp_missing_concurrent__.dylib") {
+						.Ok(_) => {
+							ok = 0
+						}
+						.Err(_) => {}
+					}
+				} else if lane == 2 {
+					let avail = IsAvailable()
+					let path = LoadedLibraryPath()
+					if avail != available {
+						ok = 0
+					}
+					if avail && path.Len() == 0 {
+						ok = 0
+					}
+					if !avail && path != "" {
+						ok = 0
+					}
+				} else {
+					match LoadLibraryFrom("") {
+						.Ok(_) => {
+							if !available {
+								ok = 0
+							}
+						}
+						.Err(_) => {
+							if available {
+								ok = 0
+							}
+						}
+					}
+				}
+				iter += 1
+			}
+			ok
+		})
+		i += 1
+	}
+	for tk in tasks {
+		t.Equal(tk.Join(), 1)
+	}
+	t.Equal(IsAvailable(), available)
+	if available {
+		t.Assert(LoadedLibraryPath().Len() > 0)
+	} else {
+		t.Equal(LoadedLibraryPath(), baselinePath)
+	}
+}
+
+// --- RW-1 Adversarial Tests: Decode Resource Budgets & Zero-Copy Buffer ABI ---
+
+fun MakeVp8xHeaderOnly(width: I32, height: I32) -> List[U8] {
+	let wm1 = (width - 1) as U32
+	let hm1 = (height - 1) as U32
+	let payload: List[U8] = [0x10 as U8, 0 as U8, 0 as U8, 0 as U8, (wm1 & 0xFF as U32) as U8, (wm1 >> 8 & 0xFF as U32) as U8, (wm1 >> 16 & 0xFF as U32) as U8, (hm1 & 0xFF as U32) as U8, (hm1 >> 8 & 0xFF as U32) as U8, (hm1 >> 16 & 0xFF as U32) as U8]
+	MakeTestWebp(MakeTestChunk("VP8X", payload))
+}
+
+@Test
+fun TestDecodeLimitDefaultsAndLegacyLiterals(t: ^testing.Test) {
+	t.Equal(DEFAULT_MAX_DIM, 16384)
+	t.Equal(DEFAULT_MAX_PIXELS, 67_108_864 as I64)
+	t.Equal(DEFAULT_MAX_BYTES, 268_435_456 as I64)
+
+	let defaults = DecodeLimit.Default()
+	t.Equal(defaults.maxDim, 16384)
+	t.Equal(defaults.maxPixels, 67_108_864 as I64)
+	t.Equal(defaults.maxBytes, 268_435_456 as I64)
+	match defaults.Validate() {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("default decode limits must be valid: " + e.ToString())
+	}
+
+	// Struct literal may omit fields with defaults.
+	let small = DecodeLimit{ maxDim: 16 }
+	t.Equal(small.maxDim, 16)
+	t.Equal(small.maxPixels, DEFAULT_MAX_PIXELS)
+	t.Equal(small.maxBytes, DEFAULT_MAX_BYTES)
+
+	// Backward-compatible old struct literals still compile unchanged.
+	let info = ImageInfo{ width: 3; height: 4 }
+	let feat = BitstreamInfo{
+		width: 3
+		height: 4
+		hasAlpha: false
+		hasAnimation: false
+		format: 1
+	}
+	let dec = DecodedImage{
+		width: 3
+		height: 4
+		channels: 4
+		data: []
+	}
+	let err = WebpError{ code: ERR_INVALID_ARGUMENT; statusCode: 0; message: "legacy" }
+	t.Equal(info.PixelCount(), 12 as I64)
+	t.Equal(feat.FormatName(), "lossy")
+	t.Equal(dec.ByteLen(), 0 as I64)
+	t.Equal(err.code, ERR_INVALID_ARGUMENT)
+}
+
+@Test
+fun TestDecodeLimitRejectsInvalidConfig(t: ^testing.Test) {
+	let header = MakeVp8xHeaderOnly(32, 32)
+
+	let zeroBytes = DecodeLimit{ maxBytes: 0 }
+	match zeroBytes.Validate() {
+		.Ok(_) => t.Fail("expected maxBytes == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let negBytes = DecodeLimit{ maxBytes: -1 }
+	match negBytes.Validate() {
+		.Ok(_) => t.Fail("expected maxBytes < 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let zeroDim = DecodeLimit{ maxDim: 0 }
+	match zeroDim.Validate() {
+		.Ok(_) => t.Fail("expected maxDim == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	let zeroPixels = DecodeLimit{ maxPixels: 0 }
+	match zeroPixels.Validate() {
+		.Ok(_) => t.Fail("expected maxPixels == 0 rejection")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	match DecodeRgbaWithLimit(header, zeroBytes) {
+		.Ok(_) => t.Fail("expected invalid config rejection before decode")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+	match ValidateDecodeDimensions(32, 32, 4, zeroBytes) {
+		.Ok(_) => t.Fail("expected invalid config rejection from validation")
+		.Err(e) => t.Assert(e.IsInvalidArgument())
+	}
+}
+
+@Test
+fun TestDecodeRejectsOversizedHeadersBeforeNativeCall(t: ^testing.Test) {
+	// VP8X stores 24-bit (dimension - 1); this produces 16,777,216 x 16,777,216.
+	let giant = MakeVp8xHeaderOnly(16_777_216, 16_777_216)
+	match ParseWebpFeatures(giant) {
+		.Ok(feat) => {
+			t.Equal(feat.width, 16_777_216)
+			t.Equal(feat.height, 16_777_216)
+		}
+		.Err(e) => t.Fail("expected pure parser to expose giant VP8X dimensions: " + e.ToString())
+	}
+	match DecodeRgba(giant) {
+		.Ok(_) => t.Fail("expected oversized header rejection")
+		.Err(e) => {
+			t.Assert(e.IsLimitExceeded())
+			t.Equal(e.code, ERR_LIMIT_EXCEEDED)
+		}
+	}
+
+	// Explicitly allow any dimension, but keep the default pixel budget: the
+	// pre-C divided check `width > maxPixels / height` must catch the overflow.
+	let hugeDim = DecodeLimit{ maxDim: 16_777_216; maxPixels: 67_108_864 as I64 }
+	match DecodeRgbaWithLimit(giant, hugeDim) {
+		.Ok(_) => t.Fail("expected pixel budget rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// 1,000,000 * 1,000,000 overflows I32 multiplication; must be rejected via division.
+	let million = MakeVp8xHeaderOnly(1_000_000, 1_000_000)
+	match DecodeRgbaWithLimit(million, DecodeLimit{ maxDim: 16_777_216 }) {
+		.Ok(_) => t.Fail("expected multiplication-safe pixel limit rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// 8193 * 8192 = 67,117,056 > default 67,108,864 pixel budget.
+	let justOver = MakeVp8xHeaderOnly(8193, 8192)
+	match DecodeRgba(justOver) {
+		.Ok(_) => t.Fail("expected pixel count rejection for 8193x8192")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ValidateDecodeDimensions(8192, 8192, 4, DecodeLimit.Default()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected 8192x8192 boundary to pass budget: " + e.ToString())
+	}
+
+	// Custom small budget (maxDim: 16) must reject 32x32 before C; exact boundary passes.
+	let small = MakeVp8xHeaderOnly(32, 32)
+	match DecodeRgbaWithLimit(small, DecodeLimit{ maxDim: 16 }) {
+		.Ok(_) => t.Fail("expected custom maxDim rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	match ValidateDecodeDimensions(16, 1, 4, DecodeLimit{ maxDim: 16 }) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("expected exact maxDim boundary to pass: " + e.ToString())
+	}
+	// Format maximum 16383 is enforced before C even when maxDim is raised.
+	let overFormat = MakeVp8xHeaderOnly(16384, 1)
+	match DecodeRgba(overFormat) {
+		.Ok(_) => t.Fail("expected format-max dimension rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+
+	// Byte budget division check: 32*32*4 = 4096 > maxBytes 64.
+	match ValidateDecodeDimensions(32, 32, 4, DecodeLimit{ maxBytes: 64 }) {
+		.Ok(_) => t.Fail("expected decoded byte budget rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+	// Extreme values must never multiply before dividing or overflow I64.
+	match ValidateDecodeDimensions(2147483647, 2147483647, 4, DecodeLimit{
+		maxDim: 2147483647
+		maxPixels: 9223372036854775807 as I64
+		maxBytes: 9223372036854775807 as I64
+	}) {
+		.Ok(_) => t.Fail("expected extreme dimensions rejection")
+		.Err(e) => t.Assert(e.IsLimitExceeded())
+	}
+}
+
+@Test
+fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
+	let empty: List[U8] = []
+	match DecodeRgba(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgba")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeRgb(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgb")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeBgra(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeBgra")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeBgr(empty) {
+		.Ok(_) => t.Fail("expected error for empty DecodeBgr")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+	match DecodeRgbaWithLimit(empty, DecodeLimit.Default()) {
+		.Ok(_) => t.Fail("expected error for empty DecodeRgbaWithLimit")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Short magic only (truncated RIFF header).
+	let shortHeader: List[U8] = [0x52 as U8, 0x49 as U8, 0x46 as U8, 0x46 as U8, 0, 0, 0, 0, 0x57 as U8, 0x45 as U8, 0x42 as U8, 0x50 as U8]
+	match DecodeRgba(shortHeader) {
+		.Ok(_) => t.Fail("expected truncated header rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Invalid VP8L signature byte.
+	let badVp8lPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let badVp8l = MakeTestWebp(MakeTestChunk("VP8L", badVp8lPayload))
+	match DecodeRgba(badVp8l) {
+		.Ok(_) => t.Fail("expected invalid VP8L signature rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Invalid VP8 frame start code.
+	let badVp8Payload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let badVp8 = MakeTestWebp(MakeTestChunk("VP8 ", badVp8Payload))
+	match DecodeRgb(badVp8) {
+		.Ok(_) => t.Fail("expected invalid VP8 start code rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Truncated VP8X chunk payload.
+	let badVp8xPayload: List[U8] = [0 as U8, 0 as U8]
+	let badVp8x = MakeTestWebp(MakeTestChunk("VP8X", badVp8xPayload))
+	match DecodeBgra(badVp8x) {
+		.Ok(_) => t.Fail("expected truncated VP8X rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+
+	// Oversized chunk length (truncated payload).
+	let overflowChunk: List[U8] = [0x56 as U8, 0x50 as U8, 0x38 as U8, 0x4C as U8, 0xFF as U8, 0xFF as U8, 0xFF as U8, 0x7F as U8, 0x2F as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let truncated = MakeTestWebp(overflowChunk)
+	match DecodeBgr(truncated) {
+		.Ok(_) => t.Fail("expected oversized chunk rejection")
+		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
+	}
+}
+
+@Test
+fun TestByteBufferZeroCountGuard(t: ^testing.Test) {
+	let zero = NewByteList(0)
+	t.Equal(zero.Len(), 0 as I64)
+	let neg = NewByteList(-8)
+	t.Equal(neg.Len(), 0 as I64)
+	let four = NewByteList(4)
+	t.Equal(four.Len(), 4 as I64)
+
+	let src: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	fixed (src) {
+		let p = unsafe src.AsPtr()
+		let c0 = CopyBytesFromPtr(p, 0)
+		t.Equal(c0.Len(), 0 as I64)
+		let cNeg = CopyBytesFromPtr(p, -3)
+		t.Equal(cNeg.Len(), 0 as I64)
+		let c4 = CopyBytesFromPtr(p, 4)
+		t.Equal(c4.Len(), 4 as I64)
+		t.Equal(c4[0], 1 as U8)
+		t.Equal(c4[3], 4 as U8)
 	}
 }

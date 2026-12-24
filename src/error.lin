@@ -8,6 +8,7 @@ pub const ERR_DECODE_FAILED: I32 = -5
 pub const ERR_ENCODE_FAILED: I32 = -6
 pub const ERR_BUFFER_TOO_SMALL: I32 = -7
 pub const ERR_ALLOCATION_FAILED: I32 = -8
+pub const ERR_LIMIT_EXCEEDED: I32 = -9
 
 /// Returns a human-readable symbolic name for a `webp` error code.
 pub fun ErrorCodeName(code: I32) -> String {
@@ -20,6 +21,7 @@ pub fun ErrorCodeName(code: I32) -> String {
 		-6 => "ERR_ENCODE_FAILED"
 		-7 => "ERR_BUFFER_TOO_SMALL"
 		-8 => "ERR_ALLOCATION_FAILED"
+		-9 => "ERR_LIMIT_EXCEEDED"
 		_ => "ERR_UNKNOWN"
 	}
 }
@@ -67,10 +69,15 @@ def WebpError {
 		self.code == ERR_INVALID_HEADER
 	}
 
+	/// Returns `true` if a decode resource budget was exceeded.
+	pub fun IsLimitExceeded(self) -> Bool {
+		self.code == ERR_LIMIT_EXCEEDED
+	}
+
 	/// Formats the error as a readable diagnostic string.
 
 	pub fun ToString(self) -> String {
 		let name = ErrorCodeName(self.code)
-		name + "(" + I64ToString(self.code as I64) + "): " + self.message
+		name + "(" + (self.code as I64).ToString() + "): " + self.message
 	}
 }

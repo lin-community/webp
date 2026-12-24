@@ -270,11 +270,19 @@ pub struct WebPYUVABuffer {
 }
 
 @ReprC
+@Union
+pub struct WebPDecBufferUnion {
+	pub RGBA: WebPRGBABuffer
+	pub YUVA: WebPYUVABuffer
+}
+
+@ReprC
 pub struct WebPDecBuffer {
 	pub colorspace: WEBP_CSP_MODE
 	pub width: I32
 	pub height: I32
 	pub is_external_memory: I32
+	pub u: WebPDecBufferUnion = WebPDecBufferUnion{ RGBA: WebPRGBABuffer{ rgba: .None; stride: 0; size: 0 as USize } }
 	pub pad: Array[U32, 4]
 	pub private_memory: ?*U8
 }
@@ -656,16 +664,52 @@ fun LoadApiFromHandle(handle: *ffi.CVoid, path: String) -> ^Api ! LoadError {
 }
 
 unsafe var gDefaultApi: ?^Api = .None
+// Retired handles stay mapped until process exit to eliminate hot-swap use-after-free.
+unsafe var gRetiredHandles: List[*ffi.CVoid] = []
+// Channel semaphore: token present means locked, empty means unlocked.
+// Literal-initialized globals are required for dependency packages (ISSUE-025).
+let gLoadLock: Channel[Bool] = Channel[Bool].New(1)
+let gLoadReleaseSignal: Channel[Bool] = Channel[Bool].New(1)
 
-/// Loads the shared library (using cached default when `overridePath` is empty).
-pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
-	if overridePath == "" {
-		if let .Some(cached) = unsafe gDefaultApi {
-			return .Ok(cached)
+fun AcquireLoadLock() {
+	for true {
+		match gLoadLock.TrySend(true) {
+			.Ok => {
+				return
+			}
+			.Full => {
+				_ = <-gLoadReleaseSignal
+			}
+			.Closed => {
+				panic "dynamic loader lock channel closed"
+			}
 		}
 	}
-	let candidates = CandidateLibraryPaths(overridePath)
+}
+
+fun ReleaseLoadLock() {
+	_ = <-gLoadLock
+	_ = gLoadReleaseSignal.TrySend(true)
+}
+
+fun RetireHandle(handle: *ffi.CVoid) {
+	unsafe {
+		gRetiredHandles.Push(handle)
+	}
+}
+
+fun ExactOverrideCandidates(overridePath: String) -> List[String] {
+	let exact: List[String] = []
+	exact.Push(overridePath)
+	exact
+}
+
+/// Iterates `candidates` while the loader lock is held, loading the first shared library
+/// that resolves all required symbols. Failed symbol resolution closes only the fresh handle.
+fun LoadApiFromCandidatesLocked(candidates: List[String], cacheDefault: Bool) -> ^Api ! LoadError {
 	var tried = ""
+	var openedAny = false
+	var lastErr: LoadError = LoadError.New(ERR_LIBRARY_NOT_FOUND, "no candidate libraries")
 	var i: I64 = 0
 	for i < candidates.Len() {
 		let cand = candidates[i]
@@ -674,9 +718,10 @@ pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
 		}
 		tried = tried + cand
 		if let .Some(handle) = DynOpen(cand) {
+			openedAny = true
 			match LoadApiFromHandle(handle, cand) {
 				.Ok(api) => {
-					if overridePath == "" {
+					if cacheDefault {
 						unsafe {
 							gDefaultApi = .Some(api)
 						}
@@ -685,27 +730,91 @@ pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
 				}
 				.Err(err) => {
 					DynClose(handle)
-					return .Err(err)
+					lastErr = err
 				}
 			}
 		}
 		i += 1
 	}
-	.Err(LoadError.New(ERR_LIBRARY_NOT_FOUND, "unable to load webp shared library (tried: " + tried + "); set LIN_WEBP_LIB"))
+	if openedAny {
+		.Err(LoadError.New(ERR_SYMBOL_NOT_FOUND, "loaded library missing required symbols (tried: " + tried + "): " + lastErr.message))
+	} else {
+		.Err(LoadError.New(ERR_LIBRARY_NOT_FOUND, "unable to load webp shared library (tried: " + tried + "); set LIN_WEBP_LIB"))
+	}
+}
+
+/// Iterates `candidates`, loading the first shared library that resolves all required symbols.
+pub fun LoadApiFromCandidates(candidates: List[String]) -> ^Api ! LoadError {
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
+	LoadApiFromCandidatesLocked(candidates, false)
+}
+
+/// Loads the shared library without touching the default cache.
+/// A non-empty `overridePath` is an explicit path: only that exact path is attempted.
+/// An empty `overridePath` reloads fresh from the default candidate paths.
+pub fun LoadApiUncached(overridePath: String) -> ^Api ! LoadError {
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
+	if overridePath != "" {
+		LoadApiFromCandidatesLocked(ExactOverrideCandidates(overridePath), false)
+	} else {
+		LoadApiFromCandidatesLocked(CandidateLibraryPaths(""), false)
+	}
+}
+
+/// Assumes the loader lock is held. Returns the cached default API for an empty
+/// `overridePath`, or loads a fresh uncached handle for an explicit path.
+fun LoadApiLocked(overridePath: String) -> ^Api ! LoadError {
+	if overridePath == "" {
+		if let .Some(cached) = unsafe gDefaultApi {
+			return .Ok(cached)
+		}
+		return LoadApiFromCandidatesLocked(CandidateLibraryPaths(""), true)
+	}
+	LoadApiFromCandidatesLocked(ExactOverrideCandidates(overridePath), false)
+}
+
+/// Loads the shared library (using thread-safe cached default when `overridePath` is empty).
+pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
+	LoadApiLocked(overridePath)
 }
 
 /// Explicitly loads the shared library from `path` and sets it as the default backend.
 pub fun LoadLibraryFrom(path: String) -> Unit ! LoadError {
-	let api = try LoadApi(path)
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
+	// Always open a fresh handle and resolve every symbol before switching state. The
+	// previous handle is retired instead of dlclosed so in-flight callers stay valid.
+	let candidates = if path != "" { ExactOverrideCandidates(path) } else { CandidateLibraryPaths("") }
+	let api = try LoadApiFromCandidatesLocked(candidates, false)
+	let prev = unsafe gDefaultApi
 	unsafe {
 		gDefaultApi = .Some(api)
+	}
+	if let .Some(old) = prev {
+		RetireHandle(old.handle)
 	}
 	.Ok(.())
 }
 
 /// Returns `true` if a usable shared library can be loaded on this machine.
 pub fun IsAvailable() -> Bool {
-	match LoadApi("") {
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
+	match LoadApiLocked("") {
 		.Ok(_) => true
 		.Err(_) => false
 	}
@@ -713,6 +822,10 @@ pub fun IsAvailable() -> Bool {
 
 /// Returns the loaded library path, or `""` if not loaded yet.
 pub fun LoadedLibraryPath() -> String {
+	AcquireLoadLock()
+	defer {
+		ReleaseLoadLock()
+	}
 	match unsafe gDefaultApi {
 		.Some(api) => api.path
 		.None => ""
