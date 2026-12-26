@@ -1,6 +1,8 @@
 //! Idiomatic high-level Lin wrappers for `libwebp` built on the `bindgen`-generated `src/raw.lin`.
 
+import core.bits
 import core.ffi
+import core.mem
 import std.alloc
 
 /// Default lossy WebP encoding quality factor (`0.0` .. `100.0`).
@@ -11,6 +13,48 @@ pub const MIN_QUALITY: F32 = 0.0
 pub const MAX_QUALITY: F32 = 100.0
 /// Maximum image width or height supported by the WebP bitstream format (`16383`).
 pub const MAX_DIMENSION: I32 = 16383
+
+/// Default maximum decoded width or height enforced before calling into `libwebp`.
+pub const DEFAULT_MAX_DIM: I32 = 16384
+/// Default maximum decoded pixel count (`width * height`).
+pub const DEFAULT_MAX_PIXELS: I64 = 67_108_864
+/// Default maximum decoded pixel buffer size in bytes (`256 MiB`).
+pub const DEFAULT_MAX_BYTES: I64 = 268_435_456
+
+/// Resource limits enforced before decoding a WebP image (prevents OOM from crafted headers).
+pub struct DecodeLimit {
+	/// Maximum accepted width or height in pixels.
+	pub maxDim: I32 = DEFAULT_MAX_DIM
+	/// Maximum accepted `width * height` pixel count.
+	pub maxPixels: I64 = DEFAULT_MAX_PIXELS
+	/// Maximum accepted decoded pixel buffer size in bytes.
+	pub maxBytes: I64 = DEFAULT_MAX_BYTES
+}
+
+def DecodeLimit {
+	/// Returns the default decode resource limits (`16384` max dimension, `67_108_864` pixels, `256 MiB`).
+	pub fun Default() -> DecodeLimit {
+		DecodeLimit{
+			maxDim: DEFAULT_MAX_DIM
+			maxPixels: DEFAULT_MAX_PIXELS
+			maxBytes: DEFAULT_MAX_BYTES
+		}
+	}
+
+	/// Validates that all configured limits are strictly positive.
+	pub fun Validate(self) -> Unit ! WebpError {
+		if self.maxDim <= 0 {
+			return .Err(WebpError.New(ERR_INVALID_ARGUMENT, "maxDim must be positive"))
+		}
+		if self.maxPixels <= 0 {
+			return .Err(WebpError.New(ERR_INVALID_ARGUMENT, "maxPixels must be positive"))
+		}
+		if self.maxBytes <= 0 {
+			return .Err(WebpError.New(ERR_INVALID_ARGUMENT, "maxBytes must be positive"))
+		}
+		.Ok(.())
+	}
+}
 
 /// Basic image dimensions extracted from a WebP header.
 pub struct ImageInfo {
@@ -87,7 +131,7 @@ pub fun DecodeVersionNumber(packed: I32) -> String {
 	let major = packed >> 16 & 0xFF
 	let minor = packed >> 8 & 0xFF
 	let rev = packed & 0xFF
-	I64ToString(major as I64) + "." + I64ToString(minor as I64) + "." + I64ToString(rev as I64)
+	(major as I64).ToString() + "." + (minor as I64).ToString() + "." + (rev as I64).ToString()
 }
 
 /// Returns a human-readable message for a `VP8StatusCode`.
@@ -106,9 +150,10 @@ pub fun StatusCodeName(status: I32) -> String {
 }
 
 /// Returns `true` if `data` starts with the 12-byte `RIFF....WEBP` container magic.
+@NoGC
 pub fun HasWebpMagic(data: List[U8]) -> Bool {
 	if data.Len() < 12 { return false }
-	data[0] == 0x52 && data[1] == 0x49 && data[2] == 0x46 && data[3] == 0x46 && data[8] == 0x57 && data[9] == 0x45 && data[10] == 0x42 && data[11] == 0x50
+	data[0..4] == b"RIFF" && data[8..12] == b"WEBP"
 }
 
 /// Validates WebP image dimensions (`1..=16383`).
@@ -118,6 +163,36 @@ pub fun ValidateDimensions(width: I32, height: I32) -> Unit ! WebpError {
 	}
 	if width > MAX_DIMENSION || height > MAX_DIMENSION {
 		return .Err(WebpError.New(ERR_INVALID_ARGUMENT, "image dimensions exceed WebP maximum of 16383"))
+	}
+	.Ok(.())
+}
+
+/// Validates decoded image dimensions and pixel byte size against `limit` without overflow.
+///
+/// Uses `width > maxPixels / height` to reject multiplication overflow before any C decode call.
+pub fun ValidateDecodeDimensions(width: I32, height: I32, channels: I32, limit: DecodeLimit) -> Unit ! WebpError {
+	try limit.Validate()
+	if channels != 3 && channels != 4 {
+		return .Err(WebpError.New(ERR_INVALID_ARGUMENT, "channels must be 3 or 4"))
+	}
+	if width <= 0 || height <= 0 {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "image width and height must be positive"))
+	}
+	if width > limit.maxDim || height > limit.maxDim {
+		return .Err(WebpError.New(ERR_LIMIT_EXCEEDED, "image dimensions exceed decode maxDim limit"))
+	}
+	let w = width as I64
+	let h = height as I64
+	// Overflow-safe pixel budget check: never multiply before dividing.
+	if w > limit.maxPixels / h {
+		return .Err(WebpError.New(ERR_LIMIT_EXCEEDED, "image pixel count exceeds decode maxPixels limit"))
+	}
+	if width > MAX_DIMENSION || height > MAX_DIMENSION {
+		return .Err(WebpError.New(ERR_LIMIT_EXCEEDED, "image dimensions exceed WebP maximum of 16383"))
+	}
+	let pixels = w * h
+	if pixels > limit.maxBytes / channels as I64 {
+		return .Err(WebpError.New(ERR_LIMIT_EXCEEDED, "decoded image bytes exceed decode maxBytes limit"))
 	}
 	.Ok(.())
 }
@@ -161,51 +236,211 @@ fun LoadWebpApi() -> ^Api ! WebpError {
 	}
 }
 
+/// Allocates a `List[U8]` with exactly `count` addressable bytes without per-byte `Push`.
+/// Returns an empty list immediately for `count <= 0` (never calls `AsPtr()` on empty storage).
+fun NewByteList(count: I64) -> List[U8] {
+	if count <= 0 {
+		let empty: List[U8] = []
+		return empty
+	}
+	var buf = List[U8].WithCapacity(count)
+	unsafe {
+		buf.SetLen(count)
+	}
+	buf
+}
+
+/// Copies `count` raw bytes from `ptr` into a freshly allocated `List[U8]` using bulk `mem.Copy`.
+/// Uses the public `List[U8].WithCapacity` / `SetLen` / `Slice.AsPtr` path (no private runtime ABI).
 fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
-	let out: List[U8] = []
-	if count <= 0 { return out }
-	var i: I64 = 0
-	for i < count {
-		out.Push(unsafe ptr[i])
-		i += 1
+	if count <= 0 {
+		let empty: List[U8] = []
+		return empty
+	}
+	var out = List[U8].WithCapacity(count)
+	unsafe {
+		out.SetLen(count)
+	}
+	let slice = out[0..count]
+	fixed (slice) {
+		unsafe {
+			mem.Copy(slice.AsPtr(), ptr, count)
+		}
 	}
 	out
 }
 
-fun DecodeWithKind(data: List[U8], channels: I32, kind: I32) -> DecodedImage ! WebpError {
+/// Extracts image dimensions from a WebP header without calling into the native library.
+fun ProbeDimensions(data: List[U8]) -> ImageInfo ! WebpError {
+	let feat = try ParseWebpFeatures(data)
+	.Ok(ImageInfo{ width: feat.width; height: feat.height })
+}
+
+@Inline
+@NoGC
+fun ChunkTagIs(data: List[U8], off: I64, a: U8, b: U8, c: U8, d: U8) -> Bool {
+	data[off] == a && data[off + 1] == b && data[off + 2] == c && data[off + 3] == d
+}
+
+/// Pure WebP container parser used as an ABI-version-independent fallback for header features.
+fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
+	let n = data.Len()
+	if n < 20 || !HasWebpMagic(data) {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid or truncated WebP RIFF header"))
+	}
+	var width: I32 = 0
+	var height: I32 = 0
+	var hasAlpha = false
+	var hasAnimation = false
+	var format: I32 = 0
+	var seenVp8x = false
+	var off: I64 = 12
+	for off + 8 <= n {
+		let chunkSize = match bits.ReadU32LE(data.AsSlice(), off + 4) {
+			.Some(v) => v as I64
+			.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP chunk header"))
+		}
+		let dataOff = off + 8
+		if dataOff + chunkSize > n {
+			return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP chunk payload"))
+		}
+		if ChunkTagIs(data, off, 0x56 as U8, 0x50 as U8, 0x38 as U8, 0x58 as U8) {
+			// "VP8X"
+			if chunkSize < 10 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X chunk"))
+			}
+			let flags = data[dataOff] as U32
+			hasAlpha = flags & 0x10 as U32 != 0 as U32
+			hasAnimation = flags & 0x02 as U32 != 0 as U32
+			let wLo = match bits.ReadU16LE(data.AsSlice(), dataOff + 4) {
+				.Some(v) => v as U32
+				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X width"))
+			}
+			let hLo = match bits.ReadU16LE(data.AsSlice(), dataOff + 7) {
+				.Some(v) => v as U32
+				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X height"))
+			}
+			width = (wLo | data[dataOff + 6] as U32 << 16) as I32 + 1
+			height = (hLo | data[dataOff + 9] as U32 << 16) as I32 + 1
+			seenVp8x = true
+		} else if ChunkTagIs(data, off, 0x41 as U8, 0x4C as U8, 0x50 as U8, 0x48 as U8) {
+			// "ALPH"
+			hasAlpha = true
+		} else if ChunkTagIs(data, off, 0x56 as U8, 0x50 as U8, 0x38 as U8, 0x20 as U8) {
+			// "VP8 " (lossy)
+			if chunkSize < 10 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8 chunk"))
+			}
+			if data[dataOff + 3] != 0x9D as U8 || data[dataOff + 4] != 0x01 as U8 || data[dataOff + 5] != 0x2A as U8 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid VP8 frame start code"))
+			}
+			let wRaw = match bits.ReadU16LE(data.AsSlice(), dataOff + 6) {
+				.Some(v) => v as I32
+				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8 width"))
+			}
+			let hRaw = match bits.ReadU16LE(data.AsSlice(), dataOff + 8) {
+				.Some(v) => v as I32
+				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8 height"))
+			}
+			let w = wRaw & 0x3FFF
+			let h = hRaw & 0x3FFF
+			if w <= 0 || h <= 0 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid VP8 frame dimensions"))
+			}
+			if !seenVp8x {
+				width = w
+				height = h
+			}
+			format = 1
+			return .Ok(BitstreamInfo{
+				width: width
+				height: height
+				hasAlpha: hasAlpha
+				hasAnimation: hasAnimation
+				format: format
+			})
+		} else if ChunkTagIs(data, off, 0x56 as U8, 0x50 as U8, 0x38 as U8, 0x4C as U8) {
+			// "VP8L" (lossless)
+			if chunkSize < 5 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8L chunk"))
+			}
+			if data[dataOff] != 0x2F as U8 {
+				return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid VP8L signature byte"))
+			}
+			let packed = match bits.ReadU32LE(data.AsSlice(), dataOff + 1) {
+				.Some(v) => v
+				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8L header"))
+			}
+			let w = (packed & 0x3FFF as U32) as I32 + 1
+			let h = (packed >> 14 & 0x3FFF as U32) as I32 + 1
+			if !seenVp8x {
+				width = w
+				height = h
+			}
+			if packed >> 28 & 1 as U32 != 0 as U32 {
+				hasAlpha = true
+			}
+			format = 2
+			return .Ok(BitstreamInfo{
+				width: width
+				height: height
+				hasAlpha: hasAlpha
+				hasAnimation: hasAnimation
+				format: format
+			})
+		}
+		off = dataOff + chunkSize + (chunkSize & 1)
+	}
+	if seenVp8x && width > 0 && height > 0 {
+		// Extended/animated WebP stores frames inside ANMF chunks rather than as a
+		// top-level VP8/VP8L chunk; report the VP8X canvas metadata with format 0 (mixed/undefined).
+		return .Ok(BitstreamInfo{
+			width: width
+			height: height
+			hasAlpha: hasAlpha
+			hasAnimation: hasAnimation
+			format: 0
+		})
+	}
+	.Err(WebpError.New(ERR_INVALID_HEADER, "WebP image chunk not found"))
+}
+
+fun DecodeWithKind(data: List[U8], channels: I32, kind: I32, limit: DecodeLimit) -> DecodedImage ! WebpError {
+	try limit.Validate()
 	let dataLen = data.Len()
 	if dataLen == 0 {
 		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot decode empty WebP data"))
 	}
+	let info = try ProbeDimensions(data)
+	try ValidateDecodeDimensions(info.width, info.height, channels, limit)
+	let byteLen = info.width as I64 * info.height as I64 * channels as I64
+	if byteLen <= 0 {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "decoded pixel buffer size must be positive"))
+	}
+	// Load the native library before allocating the output buffer so a missing
+	// library never triggers a large speculative allocation.
 	let api = try LoadWebpApi()
-	var width: I32 = 0
-	var height: I32 = 0
+	var out = NewByteList(byteLen)
+	let slice = out[0..byteLen]
+	let stride = info.width * channels
 	var decodedOpt: ?*U8 = .None
-	fixed (data) {
+	fixed (data, slice) {
 		let srcPtr: ?*U8 = .Some(unsafe data.AsPtr())
-		let wPtr: ?*I32 = .Some(unsafe &width)
-		let hPtr: ?*I32 = .Some(unsafe &height)
+		let dstPtr: ?*U8 = .Some(unsafe slice.AsPtr())
 		decodedOpt = match kind {
-			0 => api.WebPDecodeRGBA(srcPtr, dataLen as USize, wPtr, hPtr)
-			1 => api.WebPDecodeRGB(srcPtr, dataLen as USize, wPtr, hPtr)
-			2 => api.WebPDecodeBGRA(srcPtr, dataLen as USize, wPtr, hPtr)
-			_ => api.WebPDecodeBGR(srcPtr, dataLen as USize, wPtr, hPtr)
+			0 => api.WebPDecodeRGBAInto(srcPtr, dataLen as USize, dstPtr, byteLen as USize, stride)
+			1 => api.WebPDecodeRGBInto(srcPtr, dataLen as USize, dstPtr, byteLen as USize, stride)
+			2 => api.WebPDecodeBGRAInto(srcPtr, dataLen as USize, dstPtr, byteLen as USize, stride)
+			_ => api.WebPDecodeBGRInto(srcPtr, dataLen as USize, dstPtr, byteLen as USize, stride)
 		}
 	}
 	match decodedOpt {
-		.Some(ptr) => {
-			defer {
-				api.WebPFree(.Some(ptr as *ffi.CVoid))
-			}
-			let byteLen = width as I64 * height as I64 * channels as I64
-			let pixels = CopyBytesFromPtr(ptr, byteLen)
-			.Ok(DecodedImage{
-				width: width
-				height: height
-				channels: channels
-				data: pixels
-			})
-		}
+		.Some(_) => .Ok(DecodedImage{
+			width: info.width
+			height: info.height
+			channels: channels
+			data: out
+		})
 		.None => .Err(WebpError.New(ERR_DECODE_FAILED, "libwebp failed to decode image data"))
 	}
 }
@@ -214,6 +449,9 @@ fun EncodeWithKind(pixels: List[U8], width: I32, height: I32, stride: I32, bytes
 	let effectiveStride = try ValidatePixelBuffer(pixels.Len(), width, height, stride, bytesPerPixel)
 	if !lossless {
 		try ValidateQuality(quality)
+	}
+	if pixels.Len() <= 0 {
+		return .Err(WebpError.New(ERR_BUFFER_TOO_SMALL, "pixel buffer must not be empty"))
 	}
 	let api = try LoadWebpApi()
 	var outPtr: ?*U8 = .None
@@ -308,16 +546,26 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot inspect empty WebP data"))
 	}
 	let api = try LoadWebpApi()
-	let featBuf = unsafe alloc.Alloc[U8](SizeOf[WebPBitstreamFeatures]())
-	defer {
-		unsafe alloc.Free(featBuf)
+	let featPtr = match unsafe { alloc.TryAlloc[WebPBitstreamFeatures](1) } {
+		.Some(p) => p
+		.None => return .Err(WebpError.New(ERR_ALLOCATION_FAILED, "failed to allocate WebPBitstreamFeatures"))
 	}
-	let featPtr = featBuf as *WebPBitstreamFeatures
+	defer {
+		unsafe alloc.Free(featPtr)
+	}
 	var status: VP8StatusCode = 0
 	fixed (data) {
 		status = api.WebPGetFeaturesInternal(.Some(unsafe data.AsPtr()), dataLen as USize, .Some(featPtr), WEBP_DECODER_ABI_VERSION)
 	}
 	if status != VP8_STATUS_OK {
+		if status == VP8_STATUS_INVALID_PARAM {
+			// Runtime libwebp built with a different decoder ABI rejects the pinned ABI version;
+			// fall back to pure RIFF/VP8/VP8L header parsing instead of failing outright.
+			match ParseWebpFeatures(data) {
+				.Ok(info) => return .Ok(info)
+				.Err(_) => {}
+			}
+		}
 		return .Err(WebpError.FromStatus(ERR_INVALID_HEADER, status, "WebPGetFeatures failed: " + StatusCodeName(status)))
 	}
 	let f = unsafe featPtr[0]
@@ -334,22 +582,42 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 
 /// Decodes a WebP image into tightly packed RGBA (`4` bytes/pixel) data.
 pub fun DecodeRgba(data: List[U8]) -> DecodedImage ! WebpError {
-	DecodeWithKind(data, 4, 0)
+	DecodeWithKind(data, 4, 0, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed RGBA (`4` bytes/pixel) data with custom resource limits.
+pub fun DecodeRgbaWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 0, limit)
 }
 
 /// Decodes a WebP image into tightly packed RGB (`3` bytes/pixel) data (alpha is discarded).
 pub fun DecodeRgb(data: List[U8]) -> DecodedImage ! WebpError {
-	DecodeWithKind(data, 3, 1)
+	DecodeWithKind(data, 3, 1, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed RGB (`3` bytes/pixel) data with custom resource limits.
+pub fun DecodeRgbWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 1, limit)
 }
 
 /// Decodes a WebP image into tightly packed BGRA (`4` bytes/pixel) data.
 pub fun DecodeBgra(data: List[U8]) -> DecodedImage ! WebpError {
-	DecodeWithKind(data, 4, 2)
+	DecodeWithKind(data, 4, 2, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed BGRA (`4` bytes/pixel) data with custom resource limits.
+pub fun DecodeBgraWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 2, limit)
 }
 
 /// Decodes a WebP image into tightly packed BGR (`3` bytes/pixel) data (alpha is discarded).
 pub fun DecodeBgr(data: List[U8]) -> DecodedImage ! WebpError {
-	DecodeWithKind(data, 3, 3)
+	DecodeWithKind(data, 3, 3, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed BGR (`3` bytes/pixel) data with custom resource limits.
+pub fun DecodeBgrWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 3, limit)
 }
 
 // --- Encoding ---

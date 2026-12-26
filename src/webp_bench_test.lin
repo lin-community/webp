@@ -1,0 +1,136 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+// Pure-Lin preflight microbenchmarks for the WebP hot path. They always run
+// without libwebp: header parsing, decode budget validation, and strict
+// rejection happen before any native C call. Native encode/decode round-trips
+// are covered by src/webp_test.lin whenever libwebp is available.
+
+fun BenchMakeChunk(tag: String, payload: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < 4 {
+		out.Push(tag.ByteAt(i))
+		i += 1
+	}
+	let sz = payload.Len() as U32
+	out.Push((sz & 0xFF as U32) as U8)
+	out.Push((sz >> 8 & 0xFF as U32) as U8)
+	out.Push((sz >> 16 & 0xFF as U32) as U8)
+	out.Push((sz >> 24 & 0xFF as U32) as U8)
+	i = 0
+	for i < payload.Len() {
+		out.Push(payload[i])
+		i += 1
+	}
+	if payload.Len() % 2 == 1 {
+		out.Push(0 as U8)
+	}
+	out
+}
+
+fun BenchMakeWebp(chunks: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	out.Push(0x52 as U8)
+	out.Push(0x49 as U8)
+	out.Push(0x46 as U8)
+	out.Push(0x46 as U8)
+	let riffSize = (4 + chunks.Len()) as U32
+	out.Push((riffSize & 0xFF as U32) as U8)
+	out.Push((riffSize >> 8 & 0xFF as U32) as U8)
+	out.Push((riffSize >> 16 & 0xFF as U32) as U8)
+	out.Push((riffSize >> 24 & 0xFF as U32) as U8)
+	out.Push(0x57 as U8)
+	out.Push(0x45 as U8)
+	out.Push(0x42 as U8)
+	out.Push(0x50 as U8)
+	var i: I64 = 0
+	for i < chunks.Len() {
+		out.Push(chunks[i])
+		i += 1
+	}
+	out
+}
+
+fun BenchMakeVp8lHeader() -> List[U8] {
+	// VP8L lossless header: width=5, height=3, alpha=1, version=0.
+	let packed: U32 = 4 as U32 | 2 as U32 << 14 | 1 as U32 << 28
+	let payload: List[U8] = [0x2F as U8, (packed & 0xFF as U32) as U8, (packed >> 8 & 0xFF as U32) as U8, (packed >> 16 & 0xFF as U32) as U8, (packed >> 24 & 0xFF as U32) as U8]
+	BenchMakeWebp(BenchMakeChunk("VP8L", payload))
+}
+
+fun BenchMakeVp8xHeader(width: I32, height: I32) -> List[U8] {
+	let wm1 = (width - 1) as U32
+	let hm1 = (height - 1) as U32
+	let payload: List[U8] = [0x10 as U8, 0 as U8, 0 as U8, 0 as U8, (wm1 & 0xFF as U32) as U8, (wm1 >> 8 & 0xFF as U32) as U8, (wm1 >> 16 & 0xFF as U32) as U8, (hm1 & 0xFF as U32) as U8, (hm1 >> 8 & 0xFF as U32) as U8, (hm1 >> 16 & 0xFF as U32) as U8]
+	BenchMakeWebp(BenchMakeChunk("VP8X", payload))
+}
+
+@Bench
+fun BenchPreflightParseVp8lHeader(b: ^testing.Bench) {
+	let data = BenchMakeVp8lHeader()
+	b.SetBytes(data.Len())
+	b.Iter(() => {
+		match ParseWebpFeatures(data) {
+			.Ok(info) => b.Keep(info.width as I64)
+			.Err(_) => b.Keep(-1 as I64)
+		}
+	})
+}
+
+@Bench
+fun BenchPreflightValidateDecodeDimensions(b: ^testing.Bench) {
+	let limit = DecodeLimit.Default()
+	b.Iter(() => {
+		match ValidateDecodeDimensions(8192, 8192, 4, limit) {
+			.Ok(_) => b.Keep(1 as I64)
+			.Err(_) => b.Keep(0 as I64)
+		}
+	})
+}
+
+@Bench
+fun BenchPreflightRejectOversizedHeader(b: ^testing.Bench) {
+	let giant = BenchMakeVp8xHeader(16_777_216, 16_777_216)
+	b.Iter(() => {
+		match DecodeRgba(giant) {
+			.Ok(_) => b.Keep(-1 as I64)
+			.Err(e) => b.Keep(e.code as I64)
+		}
+	})
+}
+
+@Bench
+fun BenchPreflightRejectInvalidMaxBytes(b: ^testing.Bench) {
+	let header = BenchMakeVp8xHeader(32, 32)
+	let limit = DecodeLimit{ maxBytes: 0 }
+	b.Iter(() => {
+		match DecodeRgbaWithLimit(header, limit) {
+			.Ok(_) => b.Keep(-1 as I64)
+			.Err(e) => b.Keep(e.code as I64)
+		}
+	})
+}
+
+@Bench
+fun BenchPreflightRejectEmptyInput(b: ^testing.Bench) {
+	let empty: List[U8] = []
+	b.Iter(() => {
+		match DecodeRgba(empty) {
+			.Ok(_) => b.Keep(-1 as I64)
+			.Err(e) => b.Keep(e.code as I64)
+		}
+	})
+}
+
+@Bench
+fun BenchPreflightEncodeValidation(b: ^testing.Bench) {
+	let empty: List[U8] = []
+	b.Iter(() => {
+		match EncodeRgba(empty, 4, 4, 75.0) {
+			.Ok(_) => b.Keep(-1 as I64)
+			.Err(e) => b.Keep(e.code as I64)
+		}
+	})
+}
