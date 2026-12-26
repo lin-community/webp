@@ -244,6 +244,7 @@ fun NewByteList(count: I64) -> List[U8] {
 		return empty
 	}
 	var buf = List[U8].WithCapacity(count)
+	// SAFETY: WithCapacity(count) reserves backing storage; caller initializes all count bytes before read.
 	unsafe {
 		buf.SetLen(count)
 	}
@@ -258,11 +259,13 @@ fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
 		return empty
 	}
 	var out = List[U8].WithCapacity(count)
+	// SAFETY: WithCapacity(count) reserves backing storage, and mem.Copy immediately fills all count bytes.
 	unsafe {
 		out.SetLen(count)
 	}
 	let slice = out[0..count]
 	fixed (slice) {
+		// SAFETY: slice is pinned by fixed with length count, and ptr points to at least count readable native bytes.
 		unsafe {
 			mem.Copy(slice.AsPtr(), ptr, count)
 		}
@@ -425,6 +428,7 @@ fun DecodeWithKind(data: List[U8], channels: I32, kind: I32, limit: DecodeLimit)
 	let stride = info.width * channels
 	var decodedOpt: ?*U8 = .None
 	fixed (data, slice) {
+		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		let srcPtr: ?*U8 = .Some(unsafe data.AsPtr())
 		let dstPtr: ?*U8 = .Some(unsafe slice.AsPtr())
 		decodedOpt = match kind {
@@ -457,7 +461,9 @@ fun EncodeWithKind(pixels: List[U8], width: I32, height: I32, stride: I32, bytes
 	var outPtr: ?*U8 = .None
 	var outSize: USize = 0
 	fixed (pixels) {
+		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		let srcPtr: ?*U8 = .Some(unsafe pixels.AsPtr())
+		// SAFETY: stack local remains alive and exclusively referenced for the duration of this synchronous FFI call.
 		let outSlot: ?*?*U8 = .Some(unsafe &outPtr)
 		if lossless {
 			if bytesPerPixel == 4 {
@@ -531,6 +537,7 @@ pub fun GetInfo(data: List[U8]) -> ImageInfo ! WebpError {
 	var height: I32 = 0
 	var ok: I32 = 0
 	fixed (data) {
+		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
 		ok = api.WebPGetInfo(.Some(unsafe data.AsPtr()), dataLen as USize, .Some(unsafe &width), .Some(unsafe &height))
 	}
 	if ok == 0 {
@@ -546,15 +553,18 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot inspect empty WebP data"))
 	}
 	let api = try LoadWebpApi()
+	// SAFETY: allocates raw heap storage for validated element count; initialized and freed by this owner.
 	let featPtr = match unsafe { alloc.TryAlloc[WebPBitstreamFeatures](1) } {
 		.Some(p) => p
 		.None => return .Err(WebpError.New(ERR_ALLOCATION_FAILED, "failed to allocate WebPBitstreamFeatures"))
 	}
 	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
 		unsafe alloc.Free(featPtr)
 	}
 	var status: VP8StatusCode = 0
 	fixed (data) {
+		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
 		status = api.WebPGetFeaturesInternal(.Some(unsafe data.AsPtr()), dataLen as USize, .Some(featPtr), WEBP_DECODER_ABI_VERSION)
 	}
 	if status != VP8_STATUS_OK {
@@ -568,6 +578,7 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 		}
 		return .Err(WebpError.FromStatus(ERR_INVALID_HEADER, status, "WebPGetFeatures failed: " + StatusCodeName(status)))
 	}
+	// SAFETY: pointer is non-null and indexed strictly within validated native buffer bounds.
 	let f = unsafe featPtr[0]
 	.Ok(BitstreamInfo{
 		width: f.width
