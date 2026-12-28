@@ -94,11 +94,15 @@ fun TestPureHelpersAndValidation(t: ^testing.Test) {
 	t.Equal(img.ByteLen(), 4)
 
 	// RIFF....WEBP magic detection
-	let validMagic: List[U8] = [0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]
+	let validMagic: List[U8] = [
+		0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+	]
 	t.Assert(HasWebpMagic(validMagic))
 	let shortMagic: List[U8] = [0x52, 0x49, 0x46, 0x46]
 	t.Assert(!HasWebpMagic(shortMagic))
-	let wrongMagic: List[U8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]
+	let wrongMagic: List[U8] = [
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+	]
 	t.Assert(!HasWebpMagic(wrongMagic))
 
 	// Dimension validation
@@ -173,9 +177,9 @@ fun TestPureHelpersAndValidation(t: ^testing.Test) {
 
 @Test
 fun TestLibraryPathResolutionAndAvailability(t: ^testing.Test) {
-	let win = ResolveLibraryCandidates("C:\\custom\\webp.dll", "libwebp.dll", "windows")
+	let win = ResolveLibraryCandidates(#"C:\custom\webp.dll"#, "libwebp.dll", "windows")
 	t.Assert(win.Len() >= 3)
-	t.Equal(win[0], "C:\\custom\\webp.dll")
+	t.Equal(win[0], #"C:\custom\webp.dll"#)
 	t.Equal(win[1], "libwebp.dll")
 	t.Equal(win[2], "libwebp-7.dll")
 
@@ -232,7 +236,9 @@ fun MakeTestRgb(width: I32, height: I32) -> List[U8] {
 
 @Test
 fun TestEndToEndRoundtrip(t: ^testing.Test) {
-	if !IsAvailable() { return }
+	if !IsAvailable() {
+		return
+	}
 
 	match DecoderVersion() {
 		.Ok(v) => t.Assert(v > 0)
@@ -374,10 +380,10 @@ fun MakeTestChunk(tag: String, payload: List[U8]) -> List[U8] {
 		i += 1
 	}
 	let sz = payload.Len() as U32
-	out.Push((sz & 0xFF as U32) as U8)
-	out.Push((sz >> 8 & 0xFF as U32) as U8)
-	out.Push((sz >> 16 & 0xFF as U32) as U8)
-	out.Push((sz >> 24 & 0xFF as U32) as U8)
+	out.Push((sz & (0xFF as U32)) as U8)
+	out.Push(((sz >> 8) & (0xFF as U32)) as U8)
+	out.Push(((sz >> 16) & (0xFF as U32)) as U8)
+	out.Push(((sz >> 24) & (0xFF as U32)) as U8)
 	i = 0
 	for i < payload.Len() {
 		out.Push(payload[i])
@@ -396,10 +402,10 @@ fun MakeTestWebp(chunks: List[U8]) -> List[U8] {
 	out.Push(0x46 as U8)
 	out.Push(0x46 as U8)
 	let riffSize = (4 + chunks.Len()) as U32
-	out.Push((riffSize & 0xFF as U32) as U8)
-	out.Push((riffSize >> 8 & 0xFF as U32) as U8)
-	out.Push((riffSize >> 16 & 0xFF as U32) as U8)
-	out.Push((riffSize >> 24 & 0xFF as U32) as U8)
+	out.Push((riffSize & (0xFF as U32)) as U8)
+	out.Push(((riffSize >> 8) & (0xFF as U32)) as U8)
+	out.Push(((riffSize >> 16) & (0xFF as U32)) as U8)
+	out.Push(((riffSize >> 24) & (0xFF as U32)) as U8)
 	out.Push(0x57 as U8)
 	out.Push(0x45 as U8)
 	out.Push(0x42 as U8)
@@ -415,8 +421,14 @@ fun MakeTestWebp(chunks: List[U8]) -> List[U8] {
 @Test
 fun TestPureWebpHeaderParserFallback(t: ^testing.Test) {
 	// VP8L lossless: width=5, height=3, alpha=1, version=0
-	let bits: U32 = 4 as U32 | 2 as U32 << 14 | 1 as U32 << 28
-	let vp8lPayload: List[U8] = [0x2F as U8, (bits & 0xFF as U32) as U8, (bits >> 8 & 0xFF as U32) as U8, (bits >> 16 & 0xFF as U32) as U8, (bits >> 24 & 0xFF as U32) as U8]
+	let bits: U32 = (4 as U32) | ((2 as U32) << 14) | ((1 as U32) << 28)
+	let vp8lPayload: List[U8] = [
+		0x2F as U8,
+		(bits & (0xFF as U32)) as U8,
+		((bits >> 8) & (0xFF as U32)) as U8,
+		((bits >> 16) & (0xFF as U32)) as U8,
+		((bits >> 24) & (0xFF as U32)) as U8,
+	]
 	let vp8l = MakeTestWebp(MakeTestChunk("VP8L", vp8lPayload))
 	match ParseWebpFeatures(vp8l) {
 		.Ok(info) => {
@@ -430,7 +442,10 @@ fun TestPureWebpHeaderParserFallback(t: ^testing.Test) {
 	}
 
 	// VP8 lossy: width=320, height=240
-	let vp8Payload: List[U8] = [0x00 as U8, 0x00 as U8, 0x00 as U8, 0x9D as U8, 0x01 as U8, 0x2A as U8, 0x40 as U8, 0x01 as U8, 0xF0 as U8, 0x00 as U8]
+	let vp8Payload: List[U8] = [
+		0x00 as U8, 0x00 as U8, 0x00 as U8, 0x9D as U8, 0x01 as U8, 0x2A as U8, 0x40 as U8,
+		0x01 as U8, 0xF0 as U8, 0x00 as U8,
+	]
 	let vp8 = MakeTestWebp(MakeTestChunk("VP8 ", vp8Payload))
 	match ParseWebpFeatures(vp8) {
 		.Ok(info) => {
@@ -443,7 +458,10 @@ fun TestPureWebpHeaderParserFallback(t: ^testing.Test) {
 	}
 
 	// VP8X extended: width=100, height=50, alpha + animation, followed by VP8 chunk
-	let vp8xPayload: List[U8] = [0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8, 0x00 as U8, 0x00 as U8]
+	let vp8xPayload: List[U8] = [
+		0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8,
+		0x00 as U8, 0x00 as U8,
+	]
 	let vp8xChunks: List[U8] = []
 	let c1 = MakeTestChunk("VP8X", vp8xPayload)
 	let c2 = MakeTestChunk("VP8 ", vp8Payload)
@@ -470,7 +488,9 @@ fun TestPureWebpHeaderParserFallback(t: ^testing.Test) {
 	}
 
 	// Truncated / malformed bitstreams must fail cleanly.
-	let shortMagic: List[U8] = [0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]
+	let shortMagic: List[U8] = [
+		0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+	]
 	match ParseWebpFeatures(shortMagic) {
 		.Ok(_) => t.Fail("expected error for truncated WebP")
 		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
@@ -566,11 +586,21 @@ fun TestBulkListCopyHelper(t: ^testing.Test) {
 @Test
 fun TestPureWebpAnimatedContainerFallback(t: ^testing.Test) {
 	// Animated WebP: VP8X(canvas=100x50, alpha+animation) + ANIM + ANMF, with no top-level VP8/VP8L.
-	let vp8xPayload: List[U8] = [0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8, 0x00 as U8, 0x00 as U8]
+	let vp8xPayload: List[U8] = [
+		0x12 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8, 99 as U8, 0x00 as U8, 0x00 as U8, 49 as U8,
+		0x00 as U8, 0x00 as U8,
+	]
 	let animPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
-	let anmfPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let anmfPayload: List[U8] = [
+		0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8,
+		0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8,
+	]
 	let chunks: List[U8] = []
-	let parts: List[List[U8]] = [MakeTestChunk("VP8X", vp8xPayload), MakeTestChunk("ANIM", animPayload), MakeTestChunk("ANMF", anmfPayload)]
+	let parts: List[List[U8]] = [
+		MakeTestChunk("VP8X", vp8xPayload),
+		MakeTestChunk("ANIM", animPayload),
+		MakeTestChunk("ANMF", anmfPayload),
+	]
 	var pi: I64 = 0
 	for pi < parts.Len() {
 		var bi: I64 = 0
@@ -688,7 +718,9 @@ fun TestLoadLibraryFromSymbolMissPreservesLoadedState(t: ^testing.Test) {
 
 @Test
 fun TestLoadLibraryFromSwitchRetainsOldApiCallable(t: ^testing.Test) {
-	if !IsAvailable() { return }
+	if !IsAvailable() {
+		return
+	}
 	let first = match LoadApi("") {
 		.Ok(api) => api
 		.Err(e) => {
@@ -795,7 +827,18 @@ fun TestConcurrentLoaderFunctions(t: ^testing.Test) {
 fun MakeVp8xHeaderOnly(width: I32, height: I32) -> List[U8] {
 	let wm1 = (width - 1) as U32
 	let hm1 = (height - 1) as U32
-	let payload: List[U8] = [0x10 as U8, 0 as U8, 0 as U8, 0 as U8, (wm1 & 0xFF as U32) as U8, (wm1 >> 8 & 0xFF as U32) as U8, (wm1 >> 16 & 0xFF as U32) as U8, (hm1 & 0xFF as U32) as U8, (hm1 >> 8 & 0xFF as U32) as U8, (hm1 >> 16 & 0xFF as U32) as U8]
+	let payload: List[U8] = [
+		0x10 as U8,
+		0 as U8,
+		0 as U8,
+		0 as U8,
+		(wm1 & (0xFF as U32)) as U8,
+		((wm1 >> 8) & (0xFF as U32)) as U8,
+		((wm1 >> 16) & (0xFF as U32)) as U8,
+		(hm1 & (0xFF as U32)) as U8,
+		((hm1 >> 8) & (0xFF as U32)) as U8,
+		((hm1 >> 16) & (0xFF as U32)) as U8,
+	]
 	MakeTestWebp(MakeTestChunk("VP8X", payload))
 }
 
@@ -979,7 +1022,10 @@ fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
 	}
 
 	// Short magic only (truncated RIFF header).
-	let shortHeader: List[U8] = [0x52 as U8, 0x49 as U8, 0x46 as U8, 0x46 as U8, 0, 0, 0, 0, 0x57 as U8, 0x45 as U8, 0x42 as U8, 0x50 as U8]
+	let shortHeader: List[U8] = [
+		0x52 as U8, 0x49 as U8, 0x46 as U8, 0x46 as U8, 0, 0, 0, 0, 0x57 as U8, 0x45 as U8,
+		0x42 as U8, 0x50 as U8,
+	]
 	match DecodeRgba(shortHeader) {
 		.Ok(_) => t.Fail("expected truncated header rejection")
 		.Err(e) => t.Equal(e.code, ERR_INVALID_HEADER)
@@ -994,7 +1040,9 @@ fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
 	}
 
 	// Invalid VP8 frame start code.
-	let badVp8Payload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let badVp8Payload: List[U8] = [
+		0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8,
+	]
 	let badVp8 = MakeTestWebp(MakeTestChunk("VP8 ", badVp8Payload))
 	match DecodeRgb(badVp8) {
 		.Ok(_) => t.Fail("expected invalid VP8 start code rejection")
@@ -1010,7 +1058,10 @@ fun TestDecodeEmptyAndMalformedInputRejected(t: ^testing.Test) {
 	}
 
 	// Oversized chunk length (truncated payload).
-	let overflowChunk: List[U8] = [0x56 as U8, 0x50 as U8, 0x38 as U8, 0x4C as U8, 0xFF as U8, 0xFF as U8, 0xFF as U8, 0x7F as U8, 0x2F as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let overflowChunk: List[U8] = [
+		0x56 as U8, 0x50 as U8, 0x38 as U8, 0x4C as U8, 0xFF as U8, 0xFF as U8, 0xFF as U8,
+		0x7F as U8, 0x2F as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8,
+	]
 	let truncated = MakeTestWebp(overflowChunk)
 	match DecodeBgr(truncated) {
 		.Ok(_) => t.Fail("expected oversized chunk rejection")

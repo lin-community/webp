@@ -3,7 +3,7 @@
 import core.bits
 import core.ffi
 import core.mem
-import std.alloc
+import core.alloc
 
 /// Default lossy WebP encoding quality factor (`0.0` .. `100.0`).
 pub const DEFAULT_QUALITY: F32 = 75.0
@@ -128,8 +128,8 @@ def DecodedImage {
 
 /// Formats a packed `libwebp` version integer (e.g. `0x010400`) as `"major.minor.revision"`.
 pub fun DecodeVersionNumber(packed: I32) -> String {
-	let major = packed >> 16 & 0xFF
-	let minor = packed >> 8 & 0xFF
+	let major = (packed >> 16) & 0xFF
+	let minor = (packed >> 8) & 0xFF
 	let rev = packed & 0xFF
 	(major as I64).ToString() + "." + (minor as I64).ToString() + "." + (rev as I64).ToString()
 }
@@ -152,7 +152,9 @@ pub fun StatusCodeName(status: I32) -> String {
 /// Returns `true` if `data` starts with the 12-byte `RIFF....WEBP` container magic.
 @NoGC
 pub fun HasWebpMagic(data: List[U8]) -> Bool {
-	if data.Len() < 12 { return false }
+	if data.Len() < 12 {
+		return false
+	}
 	data[0..4] == b"RIFF" && data[8..12] == b"WEBP"
 }
 
@@ -243,7 +245,7 @@ fun NewByteList(count: I64) -> List[U8] {
 		let empty: List[U8] = []
 		return empty
 	}
-	var buf = List[U8].WithCapacity(count)
+	let buf = List[U8].WithCapacity(count)
 	// SAFETY: WithCapacity(count) reserves backing storage; caller initializes all count bytes before read.
 	unsafe {
 		buf.SetLen(count)
@@ -258,7 +260,7 @@ fun CopyBytesFromPtr(ptr: *U8, count: I64) -> List[U8] {
 		let empty: List[U8] = []
 		return empty
 	}
-	var out = List[U8].WithCapacity(count)
+	let out = List[U8].WithCapacity(count)
 	// SAFETY: WithCapacity(count) reserves backing storage, and mem.Copy immediately fills all count bytes.
 	unsafe {
 		out.SetLen(count)
@@ -313,8 +315,8 @@ fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 				return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X chunk"))
 			}
 			let flags = data[dataOff] as U32
-			hasAlpha = flags & 0x10 as U32 != 0 as U32
-			hasAnimation = flags & 0x02 as U32 != 0 as U32
+			hasAlpha = (flags & (0x10 as U32)) != 0 as U32
+			hasAnimation = (flags & (0x02 as U32)) != 0 as U32
 			let wLo = match bits.ReadU16LE(data.AsSlice(), dataOff + 4) {
 				.Some(v) => v as U32
 				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X width"))
@@ -323,8 +325,8 @@ fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 				.Some(v) => v as U32
 				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8X height"))
 			}
-			width = (wLo | data[dataOff + 6] as U32 << 16) as I32 + 1
-			height = (hLo | data[dataOff + 9] as U32 << 16) as I32 + 1
+			width = (wLo | ((data[dataOff + 6] as U32) << 16)) as I32 + 1
+			height = (hLo | ((data[dataOff + 9] as U32) << 16)) as I32 + 1
 			seenVp8x = true
 		} else if ChunkTagIs(data, off, 0x41 as U8, 0x4C as U8, 0x50 as U8, 0x48 as U8) {
 			// "ALPH"
@@ -334,7 +336,8 @@ fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 			if chunkSize < 10 {
 				return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8 chunk"))
 			}
-			if data[dataOff + 3] != 0x9D as U8 || data[dataOff + 4] != 0x01 as U8 || data[dataOff + 5] != 0x2A as U8 {
+			if data[dataOff + 3] != 0x9D as U8 || data[dataOff + 4] != 0x01 as U8 ||
+					data[dataOff + 5] != 0x2A as U8 {
 				return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid VP8 frame start code"))
 			}
 			let wRaw = match bits.ReadU16LE(data.AsSlice(), dataOff + 6) {
@@ -374,13 +377,13 @@ fun ParseWebpFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 				.Some(v) => v
 				.None => return .Err(WebpError.New(ERR_INVALID_HEADER, "truncated WebP VP8L header"))
 			}
-			let w = (packed & 0x3FFF as U32) as I32 + 1
-			let h = (packed >> 14 & 0x3FFF as U32) as I32 + 1
+			let w = (packed & (0x3FFF as U32)) as I32 + 1
+			let h = ((packed >> 14) & (0x3FFF as U32)) as I32 + 1
 			if !seenVp8x {
 				width = w
 				height = h
 			}
-			if packed >> 28 & 1 as U32 != 0 as U32 {
+			if ((packed >> 28) & (1 as U32)) != 0 as U32 {
 				hasAlpha = true
 			}
 			format = 2
@@ -423,7 +426,7 @@ fun DecodeWithKind(data: List[U8], channels: I32, kind: I32, limit: DecodeLimit)
 	// Load the native library before allocating the output buffer so a missing
 	// library never triggers a large speculative allocation.
 	let api = try LoadWebpApi()
-	var out = NewByteList(byteLen)
+	let out = NewByteList(byteLen)
 	let slice = out[0..byteLen]
 	let stride = info.width * channels
 	var decodedOpt: ?*U8 = .None
@@ -449,7 +452,16 @@ fun DecodeWithKind(data: List[U8], channels: I32, kind: I32, limit: DecodeLimit)
 	}
 }
 
-fun EncodeWithKind(pixels: List[U8], width: I32, height: I32, stride: I32, bytesPerPixel: I32, quality: F32, lossless: Bool, bgrOrder: Bool) -> List[U8] ! WebpError {
+fun EncodeWithKind(
+	pixels: List[U8],
+	width: I32,
+	height: I32,
+	stride: I32,
+	bytesPerPixel: I32,
+	quality: F32,
+	lossless: Bool,
+	bgrOrder: Bool,
+) -> List[U8] ! WebpError {
 	let effectiveStride = try ValidatePixelBuffer(pixels.Len(), width, height, stride, bytesPerPixel)
 	if !lossless {
 		try ValidateQuality(quality)
@@ -565,7 +577,12 @@ pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
 	var status: VP8StatusCode = 0
 	fixed (data) {
 		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
-		status = api.WebPGetFeaturesInternal(.Some(unsafe data.AsPtr()), dataLen as USize, .Some(featPtr), WEBP_DECODER_ABI_VERSION)
+		status = api.WebPGetFeaturesInternal(
+			.Some(unsafe data.AsPtr()),
+			dataLen as USize,
+			.Some(featPtr),
+			WEBP_DECODER_ABI_VERSION,
+		)
 	}
 	if status != VP8_STATUS_OK {
 		if status == VP8_STATUS_INVALID_PARAM {
@@ -639,7 +656,13 @@ pub fun EncodeRgba(rgba: List[U8], width: I32, height: I32, quality: F32) -> Lis
 }
 
 /// Encodes RGBA pixels with an explicit row `stride` into a lossy WebP image.
-pub fun EncodeRgbaWithStride(rgba: List[U8], width: I32, height: I32, stride: I32, quality: F32) -> List[U8] ! WebpError {
+pub fun EncodeRgbaWithStride(
+	rgba: List[U8],
+	width: I32,
+	height: I32,
+	stride: I32,
+	quality: F32,
+) -> List[U8] ! WebpError {
 	EncodeWithKind(rgba, width, height, stride, 4, quality, false, false)
 }
 
