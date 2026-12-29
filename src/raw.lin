@@ -133,7 +133,7 @@ pub const WEBP_DECODER_ABI_VERSION: I32 = 521
 pub const WEBP_ENCODER_ABI_VERSION: I32 = 528
 pub const WEBP_MAX_DIMENSION: I32 = 16383
 
-pub type WEBP_CSP_MODE = I32
+pub alias WEBP_CSP_MODE = I32
 pub const MODE_RGB: I32 = 0
 pub const MODE_RGBA: I32 = 1
 pub const MODE_BGR: I32 = 2
@@ -149,7 +149,7 @@ pub const MODE_YUV: I32 = 11
 pub const MODE_YUVA: I32 = 12
 pub const MODE_LAST: I32 = 13
 
-pub type VP8StatusCode = I32
+pub alias VP8StatusCode = I32
 pub const VP8_STATUS_OK: I32 = 0
 pub const VP8_STATUS_OUT_OF_MEMORY: I32 = 1
 pub const VP8_STATUS_INVALID_PARAM: I32 = 2
@@ -159,14 +159,14 @@ pub const VP8_STATUS_SUSPENDED: I32 = 5
 pub const VP8_STATUS_USER_ABORT: I32 = 6
 pub const VP8_STATUS_NOT_ENOUGH_DATA: I32 = 7
 
-pub type WebPImageHint = I32
+pub alias WebPImageHint = I32
 pub const WEBP_HINT_DEFAULT: I32 = 0
 pub const WEBP_HINT_PICTURE: I32 = 1
 pub const WEBP_HINT_PHOTO: I32 = 2
 pub const WEBP_HINT_GRAPH: I32 = 3
 pub const WEBP_HINT_LAST: I32 = 4
 
-pub type WebPPreset = I32
+pub alias WebPPreset = I32
 pub const WEBP_PRESET_DEFAULT: I32 = 0
 pub const WEBP_PRESET_PICTURE: I32 = 1
 pub const WEBP_PRESET_PHOTO: I32 = 2
@@ -174,13 +174,13 @@ pub const WEBP_PRESET_DRAWING: I32 = 3
 pub const WEBP_PRESET_ICON: I32 = 4
 pub const WEBP_PRESET_TEXT: I32 = 5
 
-pub type WebPEncCSP = I32
+pub alias WebPEncCSP = I32
 pub const WEBP_YUV420: I32 = 0
 pub const WEBP_YUV420A: I32 = 4
 pub const WEBP_CSP_UV_MASK: I32 = 3
 pub const WEBP_CSP_ALPHA_BIT: I32 = 4
 
-pub type WebPEncodingError = I32
+pub alias WebPEncodingError = I32
 pub const VP8_ENC_OK: I32 = 0
 pub const VP8_ENC_ERROR_OUT_OF_MEMORY: I32 = 1
 pub const VP8_ENC_ERROR_BITSTREAM_OUT_OF_MEMORY: I32 = 2
@@ -235,7 +235,7 @@ pub struct WebPDecBuffer {
 	pub private_memory: ?*U8
 }
 
-pub type WebPIDecoder = ffi.CVoid
+pub alias WebPIDecoder = ffi.CVoid
 
 @ReprC
 pub struct WebPBitstreamFeatures {
@@ -372,8 +372,8 @@ pub struct WebPMemoryWriter {
 	pub pad: Array[U32, 1]
 }
 
-pub type WebPWriterFunction = ?ffi.CFunc[(?*U8, USize, ?*WebPPicture) -> I32]
-pub type WebPProgressHook = ?ffi.CFunc[(I32, ?*WebPPicture) -> I32]
+pub alias WebPWriterFunction = ?ffi.CFunc[(?*U8, USize, ?*WebPPicture) -> I32]
+pub alias WebPProgressHook = ?ffi.CFunc[(I32, ?*WebPPicture) -> I32]
 
 /// Dynamically loaded C API function pointer table.
 pub struct Api {
