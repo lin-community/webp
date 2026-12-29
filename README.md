@@ -1,25 +1,25 @@
 # webp
 
-WebP (`libwebp`) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) built on `core.ffi` C ABI types and `std.ffi` runtime dynamic loading (`LoadLibraryA` on Windows, `dlopen` on Linux/macOS/Unix).
+English | [简体中文](README.zh-CN.md)
 
-基于 `core.ffi` C ABI 类型与 `std.ffi` 运行时动态加载的 Lin 语言 WebP (`libwebp`) 绑定与惯用图像编解码封装库（Windows 使用 `LoadLibraryA`，Linux/macOS/Unix 使用 `dlopen`）。
-
----
-
-## Features / 特性
-
-- **Generated dynamic FFI bindings / 自动生成的动态 FFI 绑定**：`src/raw.lin` is generated directly from official `libwebp` headers (`headers/webp/types.h`, `headers/webp/decode.h`, `headers/webp/encode.h` via `headers/webp.h`) using `bindgen --mode dynamic`.
-- **RGBA / RGB / BGRA / BGR decoding / 多格式解码**：`DecodeRgba`, `DecodeRgb`, `DecodeBgra`, `DecodeBgr` returning `DecodedImage` with automatic `WebPFree` cleanup.
-- **Lossy & lossless encoding / 有损与无损编码**：`EncodeRgba`, `EncodeRgb`, `EncodeLosslessRgba`, `EncodeLosslessRgb` plus custom-stride variants (`*WithStride`) and quality validation (`0.0..=100.0`).
-- **Header & bitstream inspection / 头信息与位流特征查询**：`GetInfo`, `GetFeatures` (`BitstreamInfo`), `HasWebpMagic`, `DecoderVersion`, `EncoderVersion`.
-- **Structured error handling / 结构化错误处理**：`WebpError` with `VP8StatusCode` mapping and pre-FFI dimension/quality/buffer validation.
-- **Decode OOM budgets / 解码 OOM 预算**：Default `DecodeLimit` rejects dimensions over `16384`, pixel counts over `67_108_864`, and decoded buffers over `256 MiB` before calling the C decoder. Use `DecodeRgbaWithLimit` / `DecodeRgbWithLimit` / `DecodeBgraWithLimit` / `DecodeBgrWithLimit` with a custom `DecodeLimit{ maxDim; maxPixels; maxBytes }` to tighten or relax limits; non-positive config values are rejected with `ERR_INVALID_ARGUMENT` and budget violations return `ERR_LIMIT_EXCEEDED`.
-- **Zero-copy pixel buffers / 零拷贝像素缓冲**：Uses public `List[U8].WithCapacity(n)` + `SetLen(n)` + `slice.AsPtr()` with an explicit `n == 0` guard (no private runtime List ABI). Decoding writes directly into the destination `List[U8]` via `WebPDecode*Into`.
-- **Flexible library discovery / 灵活的动态库发现**：Runtime discovery with `LIN_WEBP_LIB` environment variable override and `LoadLibraryFrom(path)`.
+WebP (`libwebp`) FFI bindings and idiomatic image encoding/decoding wrapper for [Lin](https://github.com/linlang-dev/lin) (`>=0.22.0`), built on `core.ffi` C ABI types, `core.alloc`, and runtime dynamic loading via [`lin-community/dynload`](https://github.com/lin-community/dynload) (`>=0.1.5`).
 
 ---
 
-## Binding Generation / 绑定生成命令
+## Features
+
+- **Generated dynamic FFI bindings**: `src/raw.lin` is generated directly from official `libwebp` headers (`headers/webp/types.h`, `headers/webp/decode.h`, `headers/webp/encode.h` via `headers/webp.h`) using `bindgen --mode dynamic`, backed by `dynload.SafeRegistry`, `dynload.LoaderLock`, and `dynload.ResolveCandidates` (migrated in `0.1.3` along with `core.alloc`).
+- **RGBA / RGB / BGRA / BGR decoding**: `DecodeRgba`, `DecodeRgb`, `DecodeBgra`, `DecodeBgr` returning `DecodedImage` with automatic `WebPFree` cleanup.
+- **Lossy & lossless encoding**: `EncodeRgba`, `EncodeRgb`, `EncodeLosslessRgba`, `EncodeLosslessRgb` plus custom-stride variants (`*WithStride`) and quality validation (`0.0..=100.0`).
+- **Header & bitstream inspection**: `GetInfo`, `GetFeatures` (`BitstreamInfo`), `HasWebpMagic`, `DecoderVersion`, `EncoderVersion`.
+- **Structured error handling**: `WebpError` with `VP8StatusCode` mapping and pre-FFI dimension/quality/buffer validation.
+- **Decode OOM budgets**: Default `DecodeLimit` rejects dimensions over `16384`, pixel counts over `67_108_864`, and decoded buffers over `256 MiB` before calling the C decoder. Use `DecodeRgbaWithLimit` / `DecodeRgbWithLimit` / `DecodeBgraWithLimit` / `DecodeBgrWithLimit` with a custom `DecodeLimit{ maxDim; maxPixels; maxBytes }` to tighten or relax limits; non-positive config values are rejected with `ERR_INVALID_ARGUMENT` and budget violations return `ERR_LIMIT_EXCEEDED`.
+- **Zero-copy pixel buffers**: Uses public `List[U8].WithCapacity(n)` + `SetLen(n)` + `slice.AsPtr()` with an explicit `n == 0` guard (no private runtime List ABI). Decoding writes directly into the destination `List[U8]` via `WebPDecode*Into`.
+- **Flexible library discovery**: Runtime discovery with `LIN_WEBP_LIB` environment variable override and `LoadLibraryFrom(path)`.
+
+---
+
+## Binding Generation
 
 `src/raw.lin` is generated from [headers/webp.h](headers/webp.h) (including [headers/webp/types.h](headers/webp/types.h), [headers/webp/decode.h](headers/webp/decode.h), and [headers/webp/encode.h](headers/webp/encode.h)) using [`bindgen`](https://github.com/lin-community/bindgen):
 
@@ -36,7 +36,7 @@ bindgen --mode dynamic \
 
 ---
 
-## Installing libwebp Shared Library / 安装 libwebp 动态库
+## Installing libwebp Shared Library
 
 This package loads `libwebp` at runtime. If not already on your system's default library search path, install it or set `LIN_WEBP_LIB`:
 
@@ -67,13 +67,13 @@ brew install webp
 
 ---
 
-## Quick Start / 快速上手
+## Quick Start
 
-Add to `lin.toml`:
+Requires **Lin `>=0.22.0`**. Add to `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/webp" = "0.1.2"
+"lin-community/webp" = "0.1.3"
 ```
 
 Example:
@@ -98,21 +98,7 @@ fun Main() -> Unit ! webp.WebpError {
 
 ---
 
-## Development & Testing / 开发与测试
-
-```bash
-lin fmt --check .
-lin check --deny-warnings .
-lin test --no-cache -v .
-lin test --no-cache --race .
-lin bench . --samples 5 --time 200ms
-```
-
-- Offline unit tests (constants, error types, magic detection, dimension/quality/buffer validation, library candidate resolution) always run without requiring `libwebp`.
-- End-to-end lossless/lossy encoding, header inspection, and decoding tests automatically run whenever `libwebp` is available on the host (or via `LIN_WEBP_LIB`).
-- Benchmarks in `src/webp_bench_test.lin` measure the pure-Lin pre-decode hot paths (VP8L header parsing, decode budget validation, and strict rejection of oversized headers, invalid limits, empty input, and undersized encode buffers) and always run without `libwebp`.
-
-## Decode Limits / 解码资源限额
+## Decode Limits
 
 ```lin
 import webp
@@ -125,6 +111,22 @@ fun DecodeSmall(data: List[U8]) -> webp.DecodedImage ! webp.WebpError {
 ```
 
 Invalid limits (`maxDim <= 0`, `maxPixels <= 0`, or `maxBytes <= 0`) fail with `ERR_INVALID_ARGUMENT`. Oversized headers are rejected before any native decode call with `ERR_LIMIT_EXCEEDED`.
+
+---
+
+## Development & Testing
+
+```bash
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race .
+lin bench . --samples 5 --time 200ms
+```
+
+- Offline unit tests (constants, error types, magic detection, dimension/quality/buffer validation, library candidate resolution) always run without requiring `libwebp`.
+- End-to-end lossless/lossy encoding, header inspection, and decoding tests automatically run whenever `libwebp` is available on the host (or via `LIN_WEBP_LIB`).
+- Benchmarks in `src/webp_bench_test.lin` measure the pure-Lin pre-decode hot paths (VP8L header parsing, decode budget validation, and strict rejection of oversized headers, invalid limits, empty input, and undersized encode buffers) and always run without `libwebp`.
 
 ---
 
