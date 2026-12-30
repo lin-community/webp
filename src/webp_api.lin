@@ -1,0 +1,173 @@
+//! High-level libwebp info, decoding, and encoding public API.
+
+// --- Library Info & Header Inspection ---
+
+/// Returns the runtime `libwebp` decoder version number (packed hex `0xMMmmrr`).
+pub fun DecoderVersion() -> I32 ! WebpError {
+	let api = try LoadWebpApi()
+	.Ok(api.WebPGetDecoderVersion())
+}
+
+/// Returns the runtime `libwebp` encoder version number (packed hex `0xMMmmrr`).
+pub fun EncoderVersion() -> I32 ! WebpError {
+	let api = try LoadWebpApi()
+	.Ok(api.WebPGetEncoderVersion())
+}
+
+/// Reads the width and height from a WebP bitstream header without decoding pixels.
+pub fun GetInfo(data: List[U8]) -> ImageInfo ! WebpError {
+	let dataLen = data.Len()
+	if dataLen == 0 {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot inspect empty WebP data"))
+	}
+	let api = try LoadWebpApi()
+	var width: I32 = 0
+	var height: I32 = 0
+	var ok: I32 = 0
+	fixed (data) {
+		// SAFETY: stack local and fixed buffer remain alive and valid for the duration of this synchronous FFI call.
+		ok = api.WebPGetInfo(.Some(unsafe data.AsPtr()), dataLen as USize, .Some(unsafe &width), .Some(unsafe &height))
+	}
+	if ok == 0 {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "invalid or truncated WebP header"))
+	}
+	.Ok(ImageInfo{ width: width; height: height })
+}
+
+/// Reads full bitstream features (dimensions, alpha, animation, lossy/lossless) from a WebP header.
+pub fun GetFeatures(data: List[U8]) -> BitstreamInfo ! WebpError {
+	let dataLen = data.Len()
+	if dataLen == 0 {
+		return .Err(WebpError.New(ERR_INVALID_HEADER, "cannot inspect empty WebP data"))
+	}
+	let api = try LoadWebpApi()
+	// SAFETY: allocates raw heap storage for validated element count; initialized and freed by this owner.
+	let featPtr = match unsafe { alloc.TryAlloc[WebPBitstreamFeatures](1) } {
+		.Some(p) => p
+		.None => return .Err(WebpError.New(ERR_ALLOCATION_FAILED, "failed to allocate WebPBitstreamFeatures"))
+	}
+	defer {
+		// SAFETY: pointer was allocated by ToCString/TryAlloc and is freed once after C consumers finish.
+		unsafe alloc.Free(featPtr)
+	}
+	var status: VP8StatusCode = 0
+	fixed (data) {
+		// SAFETY: buffer is pinned by the enclosing fixed block and remains valid for the duration of this FFI call.
+		status = api.WebPGetFeaturesInternal(
+			.Some(unsafe data.AsPtr()),
+			dataLen as USize,
+			.Some(featPtr),
+			WEBP_DECODER_ABI_VERSION,
+		)
+	}
+	if status != VP8_STATUS_OK {
+		if status == VP8_STATUS_INVALID_PARAM {
+			// Runtime libwebp built with a different decoder ABI rejects the pinned ABI version;
+			// fall back to pure RIFF/VP8/VP8L header parsing instead of failing outright.
+			match ParseWebpFeatures(data) {
+				.Ok(info) => return .Ok(info)
+				.Err(_) => {}
+			}
+		}
+		return .Err(WebpError.FromStatus(ERR_INVALID_HEADER, status, "WebPGetFeatures failed: " + StatusCodeName(status)))
+	}
+	// SAFETY: pointer is non-null and indexed strictly within validated native buffer bounds.
+	let f = unsafe featPtr[0]
+	.Ok(BitstreamInfo{
+		width: f.width
+		height: f.height
+		hasAlpha: f.has_alpha != 0
+		hasAnimation: f.has_animation != 0
+		format: f.format
+	})
+}
+
+// --- Decoding ---
+
+/// Decodes a WebP image into tightly packed RGBA (`4` bytes/pixel) data.
+pub fun DecodeRgba(data: List[U8]) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 0, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed RGBA (`4` bytes/pixel) data with custom resource limits.
+pub fun DecodeRgbaWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 0, limit)
+}
+
+/// Decodes a WebP image into tightly packed RGB (`3` bytes/pixel) data (alpha is discarded).
+pub fun DecodeRgb(data: List[U8]) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 1, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed RGB (`3` bytes/pixel) data with custom resource limits.
+pub fun DecodeRgbWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 1, limit)
+}
+
+/// Decodes a WebP image into tightly packed BGRA (`4` bytes/pixel) data.
+pub fun DecodeBgra(data: List[U8]) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 2, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed BGRA (`4` bytes/pixel) data with custom resource limits.
+pub fun DecodeBgraWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 4, 2, limit)
+}
+
+/// Decodes a WebP image into tightly packed BGR (`3` bytes/pixel) data (alpha is discarded).
+pub fun DecodeBgr(data: List[U8]) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 3, DecodeLimit.Default())
+}
+
+/// Decodes a WebP image into tightly packed BGR (`3` bytes/pixel) data with custom resource limits.
+pub fun DecodeBgrWithLimit(data: List[U8], limit: DecodeLimit) -> DecodedImage ! WebpError {
+	DecodeWithKind(data, 3, 3, limit)
+}
+
+// --- Encoding ---
+
+/// Encodes tightly packed RGBA pixels into a lossy WebP image with `quality` in `0.0..=100.0`.
+pub fun EncodeRgba(rgba: List[U8], width: I32, height: I32, quality: F32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgba, width, height, 0, 4, quality, false, false)
+}
+
+/// Encodes RGBA pixels with an explicit row `stride` into a lossy WebP image.
+pub fun EncodeRgbaWithStride(
+	rgba: List[U8],
+	width: I32,
+	height: I32,
+	stride: I32,
+	quality: F32,
+) -> List[U8] ! WebpError {
+	EncodeWithKind(rgba, width, height, stride, 4, quality, false, false)
+}
+
+/// Encodes tightly packed RGB pixels into a lossy WebP image with `quality` in `0.0..=100.0`.
+pub fun EncodeRgb(rgb: List[U8], width: I32, height: I32, quality: F32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgb, width, height, 0, 3, quality, false, false)
+}
+
+/// Encodes RGB pixels with an explicit row `stride` into a lossy WebP image.
+pub fun EncodeRgbWithStride(rgb: List[U8], width: I32, height: I32, stride: I32, quality: F32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgb, width, height, stride, 3, quality, false, false)
+}
+
+/// Encodes tightly packed RGBA pixels into a lossless WebP image.
+pub fun EncodeLosslessRgba(rgba: List[U8], width: I32, height: I32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgba, width, height, 0, 4, 100.0, true, false)
+}
+
+/// Encodes RGBA pixels with an explicit row `stride` into a lossless WebP image.
+pub fun EncodeLosslessRgbaWithStride(rgba: List[U8], width: I32, height: I32, stride: I32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgba, width, height, stride, 4, 100.0, true, false)
+}
+
+/// Encodes tightly packed RGB pixels into a lossless WebP image.
+pub fun EncodeLosslessRgb(rgb: List[U8], width: I32, height: I32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgb, width, height, 0, 3, 100.0, true, false)
+}
+
+/// Encodes RGB pixels with an explicit row `stride` into a lossless WebP image.
+pub fun EncodeLosslessRgbWithStride(rgb: List[U8], width: I32, height: I32, stride: I32) -> List[U8] ! WebpError {
+	EncodeWithKind(rgb, width, height, stride, 3, 100.0, true, false)
+}

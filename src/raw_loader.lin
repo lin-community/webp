@@ -1,0 +1,256 @@
+//! Dynamic libwebp shared library loader and symbol resolver.
+
+import core.ffi
+import dynload
+
+pub fun RequireSym(handle: *ffi.CVoid, name: String) -> *ffi.CVoid ! LoadError {
+	match DynSym(handle, name) {
+		.Some(ptr) => .Ok(ptr)
+		.None => .Err(LoadError.New(ERR_SYMBOL_NOT_FOUND, "missing symbol: " + name))
+	}
+}
+
+fun RequireDynSym(handle: dynload.DynHandle, name: String) -> *ffi.CVoid ! dynload.DynError {
+	match dynload.Sym(handle, name) {
+		.Ok(sym) => .Ok(sym.Raw())
+		.Err(err) => .Err(err)
+	}
+}
+
+fun LoadApiFromHandle(handle: dynload.DynHandle, path: String) -> ^Api ! dynload.DynError {
+	let rawHandle = match handle.Raw() {
+		.Some(h) => h
+		.None => return .Err(dynload.DynError.New(.Closed, "dynamic library handle is closed"))
+	}
+	let p0 = try RequireDynSym(handle, "WebPMalloc")
+	let p1 = try RequireDynSym(handle, "WebPFree")
+	let p2 = try RequireDynSym(handle, "WebPGetDecoderVersion")
+	let p3 = try RequireDynSym(handle, "WebPGetInfo")
+	let p4 = try RequireDynSym(handle, "WebPDecodeRGBA")
+	let p5 = try RequireDynSym(handle, "WebPDecodeARGB")
+	let p6 = try RequireDynSym(handle, "WebPDecodeBGRA")
+	let p7 = try RequireDynSym(handle, "WebPDecodeRGB")
+	let p8 = try RequireDynSym(handle, "WebPDecodeBGR")
+	let p9 = try RequireDynSym(handle, "WebPDecodeYUV")
+	let p10 = try RequireDynSym(handle, "WebPDecodeRGBAInto")
+	let p11 = try RequireDynSym(handle, "WebPDecodeARGBInto")
+	let p12 = try RequireDynSym(handle, "WebPDecodeBGRAInto")
+	let p13 = try RequireDynSym(handle, "WebPDecodeRGBInto")
+	let p14 = try RequireDynSym(handle, "WebPDecodeBGRInto")
+	let p15 = try RequireDynSym(handle, "WebPDecodeYUVInto")
+	let p16 = try RequireDynSym(handle, "WebPInitDecBufferInternal")
+	let p17 = try RequireDynSym(handle, "WebPFreeDecBuffer")
+	let p18 = try RequireDynSym(handle, "WebPINewDecoder")
+	let p19 = try RequireDynSym(handle, "WebPINewRGB")
+	let p20 = try RequireDynSym(handle, "WebPINewYUVA")
+	let p21 = try RequireDynSym(handle, "WebPINewYUV")
+	let p22 = try RequireDynSym(handle, "WebPIDelete")
+	let p23 = try RequireDynSym(handle, "WebPIAppend")
+	let p24 = try RequireDynSym(handle, "WebPIUpdate")
+	let p25 = try RequireDynSym(handle, "WebPIDecGetRGB")
+	let p26 = try RequireDynSym(handle, "WebPIDecGetYUVA")
+	let p27 = try RequireDynSym(handle, "WebPIDecodedArea")
+	let p28 = try RequireDynSym(handle, "WebPGetFeaturesInternal")
+	let p29 = try RequireDynSym(handle, "WebPInitDecoderConfigInternal")
+	let p30 = try RequireDynSym(handle, "WebPIDecode")
+	let p31 = try RequireDynSym(handle, "WebPDecode")
+	let p32 = try RequireDynSym(handle, "WebPGetEncoderVersion")
+	let p33 = try RequireDynSym(handle, "WebPEncodeRGB")
+	let p34 = try RequireDynSym(handle, "WebPEncodeBGR")
+	let p35 = try RequireDynSym(handle, "WebPEncodeRGBA")
+	let p36 = try RequireDynSym(handle, "WebPEncodeBGRA")
+	let p37 = try RequireDynSym(handle, "WebPEncodeLosslessRGB")
+	let p38 = try RequireDynSym(handle, "WebPEncodeLosslessBGR")
+	let p39 = try RequireDynSym(handle, "WebPEncodeLosslessRGBA")
+	let p40 = try RequireDynSym(handle, "WebPEncodeLosslessBGRA")
+	let p41 = try RequireDynSym(handle, "WebPConfigInitInternal")
+	let p42 = try RequireDynSym(handle, "WebPConfigLosslessPreset")
+	let p43 = try RequireDynSym(handle, "WebPValidateConfig")
+	let p44 = try RequireDynSym(handle, "WebPMemoryWriterInit")
+	let p45 = try RequireDynSym(handle, "WebPMemoryWriterClear")
+	let p46 = try RequireDynSym(handle, "WebPMemoryWrite")
+	let p47 = try RequireDynSym(handle, "WebPPictureInitInternal")
+	let p48 = try RequireDynSym(handle, "WebPPictureAlloc")
+	let p49 = try RequireDynSym(handle, "WebPPictureFree")
+	let p50 = try RequireDynSym(handle, "WebPPictureCopy")
+	let p51 = try RequireDynSym(handle, "WebPPlaneDistortion")
+	let p52 = try RequireDynSym(handle, "WebPPictureDistortion")
+	let p53 = try RequireDynSym(handle, "WebPPictureCrop")
+	let p54 = try RequireDynSym(handle, "WebPPictureView")
+	let p55 = try RequireDynSym(handle, "WebPPictureIsView")
+	let p56 = try RequireDynSym(handle, "WebPPictureRescale")
+	let p57 = try RequireDynSym(handle, "WebPPictureImportRGB")
+	let p58 = try RequireDynSym(handle, "WebPPictureImportRGBA")
+	let p59 = try RequireDynSym(handle, "WebPPictureImportRGBX")
+	let p60 = try RequireDynSym(handle, "WebPPictureImportBGR")
+	let p61 = try RequireDynSym(handle, "WebPPictureImportBGRA")
+	let p62 = try RequireDynSym(handle, "WebPPictureImportBGRX")
+	let p63 = try RequireDynSym(handle, "WebPPictureARGBToYUVA")
+	let p64 = try RequireDynSym(handle, "WebPPictureARGBToYUVADithered")
+	let p65 = try RequireDynSym(handle, "WebPPictureSharpARGBToYUVA")
+	let p66 = try RequireDynSym(handle, "WebPPictureSmartARGBToYUVA")
+	let p67 = try RequireDynSym(handle, "WebPPictureYUVAToARGB")
+	let p68 = try RequireDynSym(handle, "WebPCleanupTransparentArea")
+	let p69 = try RequireDynSym(handle, "WebPPictureHasTransparency")
+	let p70 = try RequireDynSym(handle, "WebPBlendAlpha")
+	let p71 = try RequireDynSym(handle, "WebPEncode")
+	.Ok(box Api{
+		handle: rawHandle
+		path: path
+		webPMalloc: p0 as ffi.CFunc[(USize) -> ?*ffi.CVoid]
+		webPFree: p1 as ffi.CFunc[(?*ffi.CVoid) -> Unit]
+		webPGetDecoderVersion: p2 as ffi.CFunc[() -> I32]
+		webPGetInfo: p3 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> I32]
+		webPDecodeRGBA: p4 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeARGB: p5 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeBGRA: p6 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeRGB: p7 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeBGR: p8 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeYUV: p9 as ffi.CFunc[(?*U8, USize, ?*I32, ?*I32, ?*?*U8, ?*?*U8, ?*I32, ?*I32) -> ?*U8]
+		webPDecodeRGBAInto: p10 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32) -> ?*U8]
+		webPDecodeARGBInto: p11 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32) -> ?*U8]
+		webPDecodeBGRAInto: p12 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32) -> ?*U8]
+		webPDecodeRGBInto: p13 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32) -> ?*U8]
+		webPDecodeBGRInto: p14 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32) -> ?*U8]
+		webPDecodeYUVInto: p15 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32, ?*U8, USize, I32, ?*U8, USize, I32) -> ?*U8]
+		webPInitDecBufferInternal: p16 as ffi.CFunc[(?*WebPDecBuffer, I32) -> I32]
+		webPFreeDecBuffer: p17 as ffi.CFunc[(?*WebPDecBuffer) -> Unit]
+		webPINewDecoder: p18 as ffi.CFunc[(?*WebPDecBuffer) -> ?*WebPIDecoder]
+		webPINewRGB: p19 as ffi.CFunc[(WEBP_CSP_MODE, ?*U8, USize, I32) -> ?*WebPIDecoder]
+		webPINewYUVA: p20 as ffi.CFunc[(?*U8, USize, I32, ?*U8, USize, I32, ?*U8, USize, I32, ?*U8, USize, I32) -> ?*WebPIDecoder]
+		webPINewYUV: p21 as ffi.CFunc[(?*U8, USize, I32, ?*U8, USize, I32, ?*U8, USize, I32) -> ?*WebPIDecoder]
+		webPIDelete: p22 as ffi.CFunc[(?*WebPIDecoder) -> Unit]
+		webPIAppend: p23 as ffi.CFunc[(?*WebPIDecoder, ?*U8, USize) -> VP8StatusCode]
+		webPIUpdate: p24 as ffi.CFunc[(?*WebPIDecoder, ?*U8, USize) -> VP8StatusCode]
+		webPIDecGetRGB: p25 as ffi.CFunc[(?*WebPIDecoder, ?*I32, ?*I32, ?*I32, ?*I32) -> ?*U8]
+		webPIDecGetYUVA: p26 as ffi.CFunc[(?*WebPIDecoder, ?*I32, ?*?*U8, ?*?*U8, ?*?*U8, ?*I32, ?*I32, ?*I32, ?*I32, ?*I32) -> ?*U8]
+		webPIDecodedArea: p27 as ffi.CFunc[(?*WebPIDecoder, ?*I32, ?*I32, ?*I32, ?*I32) -> ?*WebPDecBuffer]
+		webPGetFeaturesInternal: p28 as ffi.CFunc[(?*U8, USize, ?*WebPBitstreamFeatures, I32) -> VP8StatusCode]
+		webPInitDecoderConfigInternal: p29 as ffi.CFunc[(?*WebPDecoderConfig, I32) -> I32]
+		webPIDecode: p30 as ffi.CFunc[(?*U8, USize, ?*WebPDecoderConfig) -> ?*WebPIDecoder]
+		webPDecode: p31 as ffi.CFunc[(?*U8, USize, ?*WebPDecoderConfig) -> VP8StatusCode]
+		webPGetEncoderVersion: p32 as ffi.CFunc[() -> I32]
+		webPEncodeRGB: p33 as ffi.CFunc[(?*U8, I32, I32, I32, F32, ?*?*U8) -> USize]
+		webPEncodeBGR: p34 as ffi.CFunc[(?*U8, I32, I32, I32, F32, ?*?*U8) -> USize]
+		webPEncodeRGBA: p35 as ffi.CFunc[(?*U8, I32, I32, I32, F32, ?*?*U8) -> USize]
+		webPEncodeBGRA: p36 as ffi.CFunc[(?*U8, I32, I32, I32, F32, ?*?*U8) -> USize]
+		webPEncodeLosslessRGB: p37 as ffi.CFunc[(?*U8, I32, I32, I32, ?*?*U8) -> USize]
+		webPEncodeLosslessBGR: p38 as ffi.CFunc[(?*U8, I32, I32, I32, ?*?*U8) -> USize]
+		webPEncodeLosslessRGBA: p39 as ffi.CFunc[(?*U8, I32, I32, I32, ?*?*U8) -> USize]
+		webPEncodeLosslessBGRA: p40 as ffi.CFunc[(?*U8, I32, I32, I32, ?*?*U8) -> USize]
+		webPConfigInitInternal: p41 as ffi.CFunc[(?*WebPConfig, WebPPreset, F32, I32) -> I32]
+		webPConfigLosslessPreset: p42 as ffi.CFunc[(?*WebPConfig, I32) -> I32]
+		webPValidateConfig: p43 as ffi.CFunc[(?*WebPConfig) -> I32]
+		webPMemoryWriterInit: p44 as ffi.CFunc[(?*WebPMemoryWriter) -> Unit]
+		webPMemoryWriterClear: p45 as ffi.CFunc[(?*WebPMemoryWriter) -> Unit]
+		webPMemoryWrite: p46 as ffi.CFunc[(?*U8, USize, ?*WebPPicture) -> I32]
+		webPPictureInitInternal: p47 as ffi.CFunc[(?*WebPPicture, I32) -> I32]
+		webPPictureAlloc: p48 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPPictureFree: p49 as ffi.CFunc[(?*WebPPicture) -> Unit]
+		webPPictureCopy: p50 as ffi.CFunc[(?*WebPPicture, ?*WebPPicture) -> I32]
+		webPPlaneDistortion: p51 as ffi.CFunc[(?*U8, USize, ?*U8, USize, I32, I32, USize, I32, ?*F32, ?*F32) -> I32]
+		webPPictureDistortion: p52 as ffi.CFunc[(?*WebPPicture, ?*WebPPicture, I32, ?*F32) -> I32]
+		webPPictureCrop: p53 as ffi.CFunc[(?*WebPPicture, I32, I32, I32, I32) -> I32]
+		webPPictureView: p54 as ffi.CFunc[(?*WebPPicture, I32, I32, I32, I32, ?*WebPPicture) -> I32]
+		webPPictureIsView: p55 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPPictureRescale: p56 as ffi.CFunc[(?*WebPPicture, I32, I32) -> I32]
+		webPPictureImportRGB: p57 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureImportRGBA: p58 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureImportRGBX: p59 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureImportBGR: p60 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureImportBGRA: p61 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureImportBGRX: p62 as ffi.CFunc[(?*WebPPicture, ?*U8, I32) -> I32]
+		webPPictureARGBToYUVA: p63 as ffi.CFunc[(?*WebPPicture, WebPEncCSP) -> I32]
+		webPPictureARGBToYUVADithered: p64 as ffi.CFunc[(?*WebPPicture, WebPEncCSP, F32) -> I32]
+		webPPictureSharpARGBToYUVA: p65 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPPictureSmartARGBToYUVA: p66 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPPictureYUVAToARGB: p67 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPCleanupTransparentArea: p68 as ffi.CFunc[(?*WebPPicture) -> Unit]
+		webPPictureHasTransparency: p69 as ffi.CFunc[(?*WebPPicture) -> I32]
+		webPBlendAlpha: p70 as ffi.CFunc[(?*WebPPicture, U32) -> Unit]
+		webPEncode: p71 as ffi.CFunc[(?*WebPConfig, ?*WebPPicture) -> I32]
+	})
+}
+
+// SAFETY: Initialized once and never reassigned; inner state is synchronized by dynload.SafeRegistry.
+unsafe var gApiRegistry: dynload.SafeRegistry[^Api] = dynload.SafeRegistry[^Api].New()
+// SAFETY: Initialized once and never reassigned; synchronization is provided by dynload.LoaderLock.
+unsafe var gInitLock: dynload.LoaderLock = dynload.LoaderLock.New()
+
+fun ApiRegistry() -> dynload.SafeRegistry[^Api] {
+	// SAFETY: Returns the immutable global SafeRegistry handle; all mutations are synchronized internally.
+	unsafe gApiRegistry
+}
+
+fun InitLock() -> dynload.LoaderLock {
+	// SAFETY: Returns the immutable global LoaderLock handle; synchronization is internal.
+	unsafe gInitLock
+}
+
+/// Iterates `candidates`, loading the first shared library that resolves all required symbols.
+pub fun LoadApiFromCandidates(candidates: List[String]) -> ^Api ! LoadError {
+	let temp = dynload.SafeRegistry[^Api].New()
+	match temp.LoadCandidates(candidates, LoadApiFromHandle) {
+		.Ok(api) => .Ok(api)
+		.Err(err) => .Err(MapDynError(err))
+	}
+}
+
+/// Loads the shared library without touching the default cache.
+/// A non-empty `overridePath` is an explicit path: only that exact path is attempted.
+/// An empty `overridePath` reloads fresh from the default candidate paths.
+pub fun LoadApiUncached(overridePath: String) -> ^Api ! LoadError {
+	LoadApiFromCandidates(CandidateLibraryPaths(overridePath))
+}
+
+fun LoadDefaultLocked() -> ^Api ! LoadError {
+	let reg = ApiRegistry()
+	if let .Some(cached) = reg.Current() {
+		return .Ok(cached)
+	}
+	match reg.LoadCandidates(CandidateLibraryPaths(""), LoadApiFromHandle) {
+		.Ok(api) => .Ok(api)
+		.Err(err) => .Err(MapDynError(err))
+	}
+}
+
+/// Loads the shared library (using thread-safe cached default when `overridePath` is empty).
+pub fun LoadApi(overridePath: String) -> ^Api ! LoadError {
+	if overridePath != "" {
+		return LoadApiUncached(overridePath)
+	}
+	let lock = InitLock()
+	lock.Acquire()
+	defer {
+		lock.Release()
+	}
+	LoadDefaultLocked()
+}
+
+/// Explicitly loads the shared library from `path` and sets it as the default backend.
+pub fun LoadLibraryFrom(path: String) -> Unit ! LoadError {
+	let lock = InitLock()
+	lock.Acquire()
+	defer {
+		lock.Release()
+	}
+	let reg = ApiRegistry()
+	let candidates = CandidateLibraryPaths(path)
+	match reg.LoadCandidates(candidates, LoadApiFromHandle) {
+		.Ok(_) => .Ok(.())
+		.Err(err) => .Err(MapDynError(err))
+	}
+}
+
+/// Returns `true` if a usable shared library can be loaded on this machine.
+pub fun IsAvailable() -> Bool {
+	match LoadApi("") {
+		.Ok(_) => true
+		.Err(_) => false
+	}
+}
+
+/// Returns the loaded library path, or `""` if not loaded yet.
+pub fun LoadedLibraryPath() -> String {
+	ApiRegistry().CurrentPath()
+}

@@ -1,0 +1,301 @@
+//! Dynamic libwebp `Api` method wrappers.
+
+def Api {
+	pub fun WebPGetEncoderVersion(self) -> I32 {
+		let f = self.webPGetEncoderVersion
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call()
+	}
+
+	pub fun WebPEncodeRGB(
+		self,
+		rgb: ?*U8,
+		width: I32,
+		height: I32,
+		stride: I32,
+		quality_factor: F32,
+		output: ?*?*U8,
+	) -> USize {
+		let f = self.webPEncodeRGB
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(rgb, width, height, stride, quality_factor, output)
+	}
+
+	pub fun WebPEncodeBGR(
+		self,
+		bgr: ?*U8,
+		width: I32,
+		height: I32,
+		stride: I32,
+		quality_factor: F32,
+		output: ?*?*U8,
+	) -> USize {
+		let f = self.webPEncodeBGR
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(bgr, width, height, stride, quality_factor, output)
+	}
+
+	pub fun WebPEncodeRGBA(
+		self,
+		rgba: ?*U8,
+		width: I32,
+		height: I32,
+		stride: I32,
+		quality_factor: F32,
+		output: ?*?*U8,
+	) -> USize {
+		let f = self.webPEncodeRGBA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(rgba, width, height, stride, quality_factor, output)
+	}
+
+	pub fun WebPEncodeBGRA(
+		self,
+		bgra: ?*U8,
+		width: I32,
+		height: I32,
+		stride: I32,
+		quality_factor: F32,
+		output: ?*?*U8,
+	) -> USize {
+		let f = self.webPEncodeBGRA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(bgra, width, height, stride, quality_factor, output)
+	}
+
+	pub fun WebPEncodeLosslessRGB(self, rgb: ?*U8, width: I32, height: I32, stride: I32, output: ?*?*U8) -> USize {
+		let f = self.webPEncodeLosslessRGB
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(rgb, width, height, stride, output)
+	}
+
+	pub fun WebPEncodeLosslessBGR(self, bgr: ?*U8, width: I32, height: I32, stride: I32, output: ?*?*U8) -> USize {
+		let f = self.webPEncodeLosslessBGR
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(bgr, width, height, stride, output)
+	}
+
+	pub fun WebPEncodeLosslessRGBA(self, rgba: ?*U8, width: I32, height: I32, stride: I32, output: ?*?*U8) -> USize {
+		let f = self.webPEncodeLosslessRGBA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(rgba, width, height, stride, output)
+	}
+
+	pub fun WebPEncodeLosslessBGRA(self, bgra: ?*U8, width: I32, height: I32, stride: I32, output: ?*?*U8) -> USize {
+		let f = self.webPEncodeLosslessBGRA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(bgra, width, height, stride, output)
+	}
+
+	pub fun WebPConfigInitInternal(self, arg0: ?*WebPConfig, arg1: WebPPreset, arg2: F32, arg3: I32) -> I32 {
+		let f = self.webPConfigInitInternal
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(arg0, arg1, arg2, arg3)
+	}
+
+	pub fun WebPConfigLosslessPreset(self, config: ?*WebPConfig, level: I32) -> I32 {
+		let f = self.webPConfigLosslessPreset
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(config, level)
+	}
+
+	pub fun WebPValidateConfig(self, config: ?*WebPConfig) -> I32 {
+		let f = self.webPValidateConfig
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(config)
+	}
+
+	pub fun WebPMemoryWriterInit(self, writer: ?*WebPMemoryWriter) {
+		let f = self.webPMemoryWriterInit
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(writer)
+	}
+
+	pub fun WebPMemoryWriterClear(self, writer: ?*WebPMemoryWriter) {
+		let f = self.webPMemoryWriterClear
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(writer)
+	}
+
+	pub fun WebPMemoryWrite(self, data: ?*U8, data_size: USize, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPMemoryWrite
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(data, data_size, picture)
+	}
+
+	pub fun WebPPictureInitInternal(self, arg0: ?*WebPPicture, arg1: I32) -> I32 {
+		let f = self.webPPictureInitInternal
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(arg0, arg1)
+	}
+
+	pub fun WebPPictureAlloc(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureAlloc
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureFree(self, picture: ?*WebPPicture) {
+		let f = self.webPPictureFree
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureCopy(self, src: ?*WebPPicture, dst: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureCopy
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(src, dst)
+	}
+
+	pub fun WebPPlaneDistortion(
+		self,
+		src: ?*U8,
+		src_stride: USize,
+		ref: ?*U8,
+		ref_stride: USize,
+		width: I32,
+		height: I32,
+		x_step: USize,
+		type_: I32,
+		distortion: ?*F32,
+		result: ?*F32,
+	) -> I32 {
+		let f = self.webPPlaneDistortion
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(src, src_stride, ref, ref_stride, width, height, x_step, type_, distortion, result)
+	}
+
+	pub fun WebPPictureDistortion(
+		self,
+		src: ?*WebPPicture,
+		ref: ?*WebPPicture,
+		metric_type: I32,
+		result: ?*F32,
+	) -> I32 {
+		let f = self.webPPictureDistortion
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(src, ref, metric_type, result)
+	}
+
+	pub fun WebPPictureCrop(self, picture: ?*WebPPicture, left: I32, top: I32, width: I32, height: I32) -> I32 {
+		let f = self.webPPictureCrop
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, left, top, width, height)
+	}
+
+	pub fun WebPPictureView(
+		self,
+		src: ?*WebPPicture,
+		left: I32,
+		top: I32,
+		width: I32,
+		height: I32,
+		dst: ?*WebPPicture,
+	) -> I32 {
+		let f = self.webPPictureView
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(src, left, top, width, height, dst)
+	}
+
+	pub fun WebPPictureIsView(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureIsView
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureRescale(self, picture: ?*WebPPicture, width: I32, height: I32) -> I32 {
+		let f = self.webPPictureRescale
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, width, height)
+	}
+
+	pub fun WebPPictureImportRGB(self, picture: ?*WebPPicture, rgb: ?*U8, rgb_stride: I32) -> I32 {
+		let f = self.webPPictureImportRGB
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, rgb, rgb_stride)
+	}
+
+	pub fun WebPPictureImportRGBA(self, picture: ?*WebPPicture, rgba: ?*U8, rgba_stride: I32) -> I32 {
+		let f = self.webPPictureImportRGBA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, rgba, rgba_stride)
+	}
+
+	pub fun WebPPictureImportRGBX(self, picture: ?*WebPPicture, rgbx: ?*U8, rgbx_stride: I32) -> I32 {
+		let f = self.webPPictureImportRGBX
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, rgbx, rgbx_stride)
+	}
+
+	pub fun WebPPictureImportBGR(self, picture: ?*WebPPicture, bgr: ?*U8, bgr_stride: I32) -> I32 {
+		let f = self.webPPictureImportBGR
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, bgr, bgr_stride)
+	}
+
+	pub fun WebPPictureImportBGRA(self, picture: ?*WebPPicture, bgra: ?*U8, bgra_stride: I32) -> I32 {
+		let f = self.webPPictureImportBGRA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, bgra, bgra_stride)
+	}
+
+	pub fun WebPPictureImportBGRX(self, picture: ?*WebPPicture, bgrx: ?*U8, bgrx_stride: I32) -> I32 {
+		let f = self.webPPictureImportBGRX
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, bgrx, bgrx_stride)
+	}
+
+	pub fun WebPPictureARGBToYUVA(self, picture: ?*WebPPicture, arg1: WebPEncCSP) -> I32 {
+		let f = self.webPPictureARGBToYUVA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, arg1)
+	}
+
+	pub fun WebPPictureARGBToYUVADithered(self, picture: ?*WebPPicture, colorspace: WebPEncCSP, dithering: F32) -> I32 {
+		let f = self.webPPictureARGBToYUVADithered
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, colorspace, dithering)
+	}
+
+	pub fun WebPPictureSharpARGBToYUVA(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureSharpARGBToYUVA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureSmartARGBToYUVA(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureSmartARGBToYUVA
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureYUVAToARGB(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureYUVAToARGB
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPCleanupTransparentArea(self, picture: ?*WebPPicture) {
+		let f = self.webPCleanupTransparentArea
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPPictureHasTransparency(self, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPPictureHasTransparency
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture)
+	}
+
+	pub fun WebPBlendAlpha(self, picture: ?*WebPPicture, background_rgb: U32) {
+		let f = self.webPBlendAlpha
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(picture, background_rgb)
+	}
+
+	pub fun WebPEncode(self, config: ?*WebPConfig, picture: ?*WebPPicture) -> I32 {
+		let f = self.webPEncode
+		// SAFETY: C function pointer resolved from the loaded native library matching its C ABI; caller guarantees valid handles and pointer bounds.
+		unsafe f.Call(config, picture)
+	}
+}
