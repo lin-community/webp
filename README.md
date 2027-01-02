@@ -73,7 +73,7 @@ Requires **Lin `>=0.22.0`**. Add to `lin.toml`:
 
 ```toml
 [dependencies]
-"lin-community/webp" = "0.1.3"
+"lin-community/webp" = "^0.1.6"
 ```
 
 Example:

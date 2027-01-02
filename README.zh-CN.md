@@ -73,7 +73,7 @@ brew install webp
 
 ```toml
 [dependencies]
-"lin-community/webp" = "0.1.3"
+"lin-community/webp" = "^0.1.6"
 ```
 
 示例：

@@ -1,6 +1,6 @@
 [package]
 name = "webp"
-version = "0.1.5"
+version = "0.1.6"
 lin = ">=0.22.0"
 entry = "src"
 description = "WebP (libwebp) FFI bindings and idiomatic image encoding/decoding wrapper for Lin via dynamic loading."
